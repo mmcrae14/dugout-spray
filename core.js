@@ -1,0 +1,438 @@
+/* Dugout Spray — core: constants, storage, game model and the stats engine.
+   Loaded first; the other scripts share these top-level names. */
+'use strict';
+
+const VERSION = '2.1.0';
+const K = {
+  settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes',
+  game: id => 'ds2.game.' + id
+};
+const GAME_PREFIX = 'ds2.game.';
+const DEFAULT_CODES = ['FBA', 'FBI', 'FBM', 'FBO', 'FBU', '2FB', 'CUT', 'CB', 'SL', 'CH', 'SPLIT'];
+const UNKNOWN = '?';
+
+// Pitch results. Count rules: B adds a ball, CS/SS add a strike, F adds a strike only below 2.
+const PR = [
+  { k: 'B', label: 'Ball', cls: 'ball' },
+  { k: 'CS', label: 'Called strike', cls: 'strike' },
+  { k: 'SS', label: 'Swing & miss', cls: 'strike' },
+  { k: 'F', label: 'Foul', cls: 'foul' },
+  { k: 'X', label: 'In play', cls: 'play' },
+  { k: 'HBP', label: 'Hit by pitch', cls: 'hbp' }
+];
+const PR_LABEL = Object.fromEntries(PR.map(r => [r.k, r.label]));
+const PR_SHORT = { B: 'B', CS: 'CS', SS: 'SS', F: 'F', X: 'IP', HBP: 'HBP' };
+const SWING = new Set(['SS', 'F', 'X']);
+const isStrike = r => r !== 'B' && r !== 'HBP';
+const CONTACTS = [
+  { k: 'GB', label: 'Ground ball', color: 'var(--c-gb)' },
+  { k: 'LD', label: 'Line drive', color: 'var(--c-ld)' },
+  { k: 'FB', label: 'Fly ball', color: 'var(--c-fb)' },
+  { k: 'PU', label: 'Pop up', color: 'var(--c-pu)' },
+  { k: 'BU', label: 'Bunt', color: 'var(--c-bu)' }
+];
+const CONTACT_COLOR = Object.fromEntries(CONTACTS.map(c => [c.k, c.color]));
+const IPR = [
+  { k: 'OUT', label: 'Out', outs: 1 },
+  { k: 'DP', label: 'Double play', outs: 2 },
+  { k: 'FC', label: "Fielder's choice", outs: 1 },
+  { k: 'ROE', label: 'Error', outs: 0 },
+  { k: '1B', label: 'Single', outs: 0, hit: true },
+  { k: '2B', label: 'Double', outs: 0, hit: true },
+  { k: '3B', label: 'Triple', outs: 0, hit: true },
+  { k: 'HR', label: 'Home run', outs: 0, hit: true }
+];
+const IPR_MAP = Object.fromEntries(IPR.map(r => [r.k, r]));
+const COUNTS = ['0-0', '1-0', '0-1', '2-0', '1-1', '0-2', '3-0', '2-1', '1-2', '3-1', '2-2', '3-2'];
+const COUNT_GROUPS = [
+  { label: 'Pitcher ahead', test: (b, s) => s > b },
+  { label: 'Even', test: (b, s) => s === b },
+  { label: 'Hitter ahead', test: (b, s) => b > s && !(b === 3 && s === 2) },
+  { label: 'Two strikes', test: (b, s) => s === 2 }
+];
+
+// Field geometry (SVG viewBox 0 0 100 84). Home plate at (50,78), fence radius 66.
+const FW = 100, FH = 84, HOME = { x: 50, y: 78 };
+
+/* ---------------- utilities ---------------- */
+const $ = sel => document.querySelector(sel);
+function uid(p) { return p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function norm(s) { return String(s || '').trim().toLowerCase().replace(/\s+/g, ' '); }
+function clamp01(n) { return Math.max(0, Math.min(1, n)); }
+function pct(n, d) { return d ? Math.round((100 * n) / d) : 0; }
+function pctStr(n, d) { return d ? pct(n, d) + '%' : '—'; }
+function avg3(h, ab) { if (!ab) return '—'; const v = (h / ab).toFixed(3); return v.startsWith('0') ? v.slice(1) : v; }
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function fmtDate(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return iso;
+  const opts = { month: 'short', day: 'numeric' };
+  if (y !== new Date().getFullYear()) opts.year = 'numeric';
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, opts);
+}
+function fmtWhen(ts) {
+  if (!ts) return 'never';
+  const d = new Date(ts);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+function inningLabel(n) { const s = ['th', 'st', 'nd', 'rd']; const v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+function isPlaceholder(name) { return !name || /^hitter \d+$/i.test(String(name).trim()); }
+function shortName(name) {
+  const n = String(name || '').trim();
+  if (!n) return '—';
+  const parts = n.split(/\s+/);
+  return parts.length > 1 ? parts[parts.length - 1] : n;
+}
+function tally(list) {
+  const m = new Map();
+  for (const x of list) m.set(x, (m.get(x) || 0) + 1);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ×${n}`).join(', ');
+}
+
+/* ---------------- storage ---------------- */
+let saveBlocked = false;
+function lsGet(k, fb) {
+  try { const v = localStorage.getItem(k); return v == null ? fb : JSON.parse(v); } catch (e) { return fb; }
+}
+function lsSet(k, v) {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+    if (saveBlocked) { saveBlocked = false; banner(null); }
+    return true;
+  } catch (e) {
+    saveBlocked = true;
+    banner('⚠️ This iPad refused to save (storage full or blocked). Go to Games → Back up now so nothing is lost.');
+    return false;
+  }
+}
+function lsDel(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } }
+
+const settings = Object.assign(
+  { codes: DEFAULT_CODES.slice(), lastBackupAt: 0, hideInstall: false, sun: false },
+  lsGet(K.settings, {})
+);
+function saveSettings() { lsSet(K.settings, settings); }
+
+let notes = lsGet(K.notes, {});
+function saveNotes() { lsSet(K.notes, notes); }
+function hitterNoteKey(opp, name) { return norm(opp) + '|' + norm(name); }
+function teamNoteKey(opp) { return norm(opp) + '|__team__'; }
+
+let index = lsGet(K.index, []);
+const cache = new Map();
+let game = null;
+
+function summary(g) {
+  return {
+    id: g.id, date: g.date, opponent: g.opponent, createdAt: g.createdAt, updatedAt: g.updatedAt,
+    endedAt: g.endedAt || null,
+    abs: g.atBats.filter(a => a.end).length,
+    pitches: g.atBats.reduce((n, a) => n + a.pitches.length, 0)
+  };
+}
+// Self-heal: any saved game missing from the index gets put back.
+function rebuildIndex() {
+  const known = new Set(index.map(s => s.id));
+  let changed = false;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(GAME_PREFIX)) {
+        const id = key.slice(GAME_PREFIX.length);
+        if (!known.has(id)) {
+          const g = lsGet(key, null);
+          if (g && g.id) { index.push(summary(g)); changed = true; }
+        }
+      }
+    }
+  } catch (e) { /* ignore */ }
+  const before = index.length;
+  index = index.filter(s => { try { return localStorage.getItem(K.game(s.id)) != null; } catch (e) { return true; } });
+  if (changed || index.length !== before) lsSet(K.index, index);
+}
+function loadGame(id) {
+  if (!id) return null;
+  if (game && game.id === id) return game;
+  if (cache.has(id)) return cache.get(id);
+  const g = lsGet(K.game(id), null);
+  if (g) cache.set(id, g);
+  return g;
+}
+function allGames() { return index.map(s => loadGame(s.id)).filter(Boolean); }
+function saveGame(g) {
+  g.updatedAt = Date.now();
+  const ok = lsSet(K.game(g.id), g);
+  const s = summary(g);
+  const i = index.findIndex(x => x.id === g.id);
+  if (i >= 0) index[i] = s; else index.push(s);
+  lsSet(K.index, index);
+  lsSet(K.current, g.id);
+  cache.set(g.id, g);
+  return ok;
+}
+function saveRaw(g) {
+  // keeps the game's own updatedAt (used by restore)
+  lsSet(K.game(g.id), g);
+  cache.set(g.id, g);
+  const s = summary(g);
+  const i = index.findIndex(x => x.id === g.id);
+  if (i >= 0) index[i] = s; else index.push(s);
+  lsSet(K.index, index);
+}
+function latestGameId() {
+  const s = index.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+  return s ? s.id : null;
+}
+function needsBackup() { return index.some(s => (s.updatedAt || 0) > (settings.lastBackupAt || 0)); }
+
+/* ---------------- game model ---------------- */
+function newGameObj({ opponent, date, pitcherName, rows }) {
+  const hitters = {}, order = [];
+  rows.forEach((r, i) => {
+    const id = uid('h');
+    hitters[id] = { id, name: (r.name || '').trim() || `Hitter ${i + 1}`, num: (r.num || '').trim(), bats: r.bats || 'R' };
+    order.push(id);
+  });
+  const pid = uid('p');
+  const now = Date.now();
+  return {
+    id: uid('g'), v: 2, createdAt: now, updatedAt: now, endedAt: null,
+    date: date || todayISO(), opponent: (opponent || '').trim() || 'Opponent',
+    hitters, order,
+    pitchers: [{ id: pid, name: (pitcherName || '').trim() || 'Pitcher 1' }], pitcherId: pid,
+    inning: 1, outs: 0, curSlot: 0,
+    atBats: []
+  };
+}
+const curBid = g => g.order[g.curSlot] || g.order[0];
+const hitter = (g, id) => g.hitters[id] || { name: '?', num: '', bats: 'R' };
+const pitcherName = (g, pid) => (g.pitchers.find(p => p.id === pid) || { name: '?' }).name;
+function openAB(g, bid) {
+  for (let i = g.atBats.length - 1; i >= 0; i--) {
+    const ab = g.atBats[i];
+    if (ab.batterId === bid && !ab.end) return ab;
+  }
+  return null;
+}
+function applyPitch(b, s, r) {
+  if (r === 'B') return [b + 1, s];
+  if (r === 'CS' || r === 'SS') return [b, s + 1];
+  if (r === 'F') return [b, Math.min(2, s + 1)];
+  return [b, s];
+}
+function countAfter(ab) {
+  let b = 0, s = 0;
+  for (const p of ab.pitches) [b, s] = applyPitch(b, s, p.r);
+  return [Math.min(b, 3), Math.min(s, 2)];
+}
+function lastCode(ab) { return ab.pitches.length ? ab.pitches[ab.pitches.length - 1].code : ''; }
+function endLabel(ab, short) {
+  const e = ab.end;
+  if (!e) return 'In progress';
+  switch (e.type) {
+    case 'K': return short ? (e.look ? 'Kʟ' : 'K') : (e.look ? 'K looking' : 'K swinging');
+    case 'BB': return short ? 'BB' : 'Walk';
+    case 'HBP': return 'HBP';
+    case 'NR': return short ? '—' : 'No result (inning ended)';
+    case 'CI': return short ? 'CI' : "Catcher's interference";
+    case 'IP': return `${e.contact || ''} ${short ? e.result : (IPR_MAP[e.result] || {}).label || e.result}`.trim();
+  }
+  return '';
+}
+const OUT_RESULTS = new Set(['OUT', 'DP', 'FC']);
+function isHit(ab) { return !!(ab.end && ab.end.type === 'IP' && IPR_MAP[ab.end.result] && IPR_MAP[ab.end.result].hit); }
+function isOutAB(ab) { return !!(ab.end && (ab.end.type === 'K' || (ab.end.type === 'IP' && OUT_RESULTS.has(ab.end.result)))); }
+function isOfficialAB(ab) { return !!(ab.end && (ab.end.type === 'K' || ab.end.type === 'IP')); }
+function outsOn(ab) { if (!ab.end) return 0; if (ab.end.type === 'K') return 1; if (ab.end.type === 'IP') return (IPR_MAP[ab.end.result] || {}).outs || 0; return 0; }
+function lineFor(abs) {
+  const done = abs.filter(a => a.end && a.end.type !== 'NR');
+  if (!done.length) return 'No at-bats yet';
+  const off = done.filter(isOfficialAB).length;
+  const h = done.filter(isHit).length;
+  const extras = [];
+  const k = done.filter(a => a.end.type === 'K').length;
+  const bb = done.filter(a => a.end.type === 'BB').length;
+  const hbp = done.filter(a => a.end.type === 'HBP').length;
+  if (k) extras.push(k + ' K');
+  if (bb) extras.push(bb + ' BB');
+  if (hbp) extras.push(hbp + ' HBP');
+  return `${h}-for-${off}` + (extras.length ? ' · ' + extras.join(', ') : '');
+}
+function sprayAngle(sp) {
+  // degrees from straightaway center; negative = left field
+  const x = sp.x * FW - HOME.x, y = HOME.y - sp.y * FH;
+  return Math.atan2(x, y) * 180 / Math.PI;
+}
+// Pull/Middle/Oppo for R and L hitters; Left/Middle/Right for switch hitters
+function sprayDir(sp, bats) {
+  const a = sprayAngle(sp);
+  if (a < -15) return bats === 'L' ? 'Oppo' : bats === 'S' ? 'Left' : 'Pull';
+  if (a > 15) return bats === 'L' ? 'Pull' : bats === 'S' ? 'Right' : 'Oppo';
+  return 'Middle';
+}
+
+/* ---------------- stats engine ---------------- */
+// A hitter's identity across games: same opponent + same name. Unnamed slots stay per game.
+function hkey(g, bid) {
+  const h = hitter(g, bid);
+  return isPlaceholder(h.name) ? g.id + '|' + bid : norm(g.opponent) + '|' + norm(h.name);
+}
+function teamGames(opp) { return allGames().filter(g => norm(g.opponent) === norm(opp)); }
+function sortGames(list) { return list.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt); }
+
+// Flatten games into at-bat records and pitch records with context attached.
+function collect(games) {
+  const abs = [], pitches = [];
+  for (const g of games) {
+    const pn = Object.fromEntries(g.pitchers.map(p => [p.id, p.name]));
+    for (const ab of g.atBats) {
+      const h = hitter(g, ab.batterId);
+      const lastP = ab.pitches[ab.pitches.length - 1];
+      const rec = {
+        ab, g, hkey: hkey(g, ab.batterId), hname: h.name, num: h.num, bats: h.bats || 'R', opp: g.opponent,
+        pname: lastP ? (pn[lastP.pid] || '?') : ''
+      };
+      abs.push(rec);
+      ab.pitches.forEach((p, i) => pitches.push({
+        p, ab, g, rec, i, last: i === ab.pitches.length - 1,
+        pname: pn[p.pid] || '?', pkey: norm(pn[p.pid] || '?'), bats: rec.bats, hkey: rec.hkey
+      }));
+    }
+  }
+  return { abs, pitches };
+}
+
+function hitterSummary(recs) {
+  const done = recs.map(r => r.ab).filter(a => a.end && a.end.type !== 'NR');
+  const res = r => done.filter(a => a.end.type === 'IP' && a.end.result === r).length;
+  const typ = t => done.filter(a => a.end.type === t).length;
+  const ip = done.filter(a => a.end.type === 'IP');
+  const con = Object.fromEntries(CONTACTS.map(c => [c.k, ip.filter(a => a.end.contact === c.k).length]));
+  const dirs = { Pull: 0, Middle: 0, Oppo: 0, Left: 0, Right: 0 };
+  let sprayN = 0;
+  for (const r of recs) {
+    const a = r.ab;
+    if (a.end && a.end.type === 'IP' && a.end.spray) { dirs[sprayDir(a.end.spray, r.bats)]++; sprayN++; }
+  }
+  const allP = recs.flatMap(r => r.ab.pitches);
+  const fps = recs.map(r => r.ab.pitches[0]).filter(Boolean);
+  return {
+    pa: done.length, ab: done.filter(isOfficialAB).length, h: done.filter(isHit).length,
+    d2: res('2B'), d3: res('3B'), hr: res('HR'), roe: res('ROE'),
+    k: typ('K'), bb: typ('BB'), hbp: typ('HBP'),
+    con, ipN: ip.length, dirs, sprayN,
+    pitches: allP.length,
+    swings: allP.filter(p => SWING.has(p.r)).length, whiffs: allP.filter(p => p.r === 'SS').length,
+    fpN: fps.length, fpSwing: fps.filter(p => SWING.has(p.r)).length,
+    games: new Set(recs.map(r => r.g.id)).size
+  };
+}
+
+// Per-pitch-type outcomes; "end" fields credit the pitch that ended the at-bat.
+function byPitch(precs) {
+  const m = new Map();
+  for (const x of precs) {
+    const c = x.p.code;
+    if (!m.has(c)) m.set(c, { code: c, n: 0, B: 0, CS: 0, SS: 0, F: 0, X: 0, HBP: 0, k: 0, outs: 0, hits: 0, xbh: 0, bb: 0, gb: 0, ipEnd: 0 });
+    const s = m.get(c);
+    s.n++;
+    s[x.p.r] = (s[x.p.r] || 0) + 1;
+    if (x.last && x.ab.end) {
+      const e = x.ab.end;
+      if (e.type === 'K') s.k++;
+      if (isOutAB(x.ab)) s.outs++;
+      if (isHit(x.ab)) { s.hits++; if (e.result !== '1B') s.xbh++; }
+      if (e.type === 'BB' || e.type === 'HBP') s.bb++;
+      if (e.type === 'IP') { s.ipEnd++; if (e.contact === 'GB') s.gb++; }
+    }
+  }
+  return codeSort([...m.values()]);
+}
+function codeSort(list) {
+  const order = settings.codes.concat([UNKNOWN]);
+  const rank = c => { const i = order.indexOf(c); return i < 0 ? 98 : i; };
+  return list.sort((a, b) => rank(a.code) - rank(b.code) || a.code.localeCompare(b.code));
+}
+function codeOrder(precs) {
+  const used = new Set(precs.map(x => x.p.code));
+  return codeSort([...used].map(code => ({ code }))).map(x => x.code);
+}
+
+function pitcherSummary(precs) {
+  const ends = precs.filter(x => x.last && x.ab.end && x.ab.end.type !== 'NR');
+  const fp = precs.filter(x => x.i === 0);
+  const outs = ends.reduce((n, x) => n + outsOn(x.ab), 0);
+  return {
+    n: precs.length,
+    strikes: precs.filter(x => isStrike(x.p.r)).length,
+    fpN: fp.length, fpS: fp.filter(x => isStrike(x.p.r)).length,
+    bf: ends.length,
+    k: ends.filter(x => x.ab.end.type === 'K').length,
+    bb: ends.filter(x => x.ab.end.type === 'BB').length,
+    hbp: ends.filter(x => x.ab.end.type === 'HBP').length,
+    h: ends.filter(x => isHit(x.ab)).length,
+    hr: ends.filter(x => x.ab.end.type === 'IP' && x.ab.end.result === 'HR').length,
+    outs, ip: `${Math.floor(outs / 3)}.${outs % 3}`,
+    swings: precs.filter(x => SWING.has(x.p.r)).length,
+    whiffs: precs.filter(x => x.p.r === 'SS').length,
+    games: new Set(precs.map(x => x.g.id)).size
+  };
+}
+
+// Group at-bat records by hitter (keeps lineup order of the newest game first)
+function groupHitters(recs) {
+  const m = new Map();
+  for (const r of recs) {
+    if (!m.has(r.hkey)) m.set(r.hkey, { hkey: r.hkey, name: r.hname, num: r.num, bats: r.bats, opp: r.opp, recs: [], slot: 99 });
+    const e = m.get(r.hkey);
+    e.recs.push(r);
+    const s = r.g.order.indexOf(r.ab.batterId);
+    if (s >= 0) e.slot = Math.min(e.slot, s + 1);
+  }
+  return [...m.values()];
+}
+
+// The scouting read on one hitter: what we've done to them and suggestions to get them out.
+function scoutPlan(recs, precs) {
+  const S = hitterSummary(recs);
+  const T = byPitch(precs);
+  const tips = [];
+  if (!S.pa && !precs.length) return { S, T, tips: [{ kind: 'muted', text: 'No history on this hitter yet. It fills in as you chart.' }] };
+  const outPitches = T.filter(t => t.outs > 0 && t.hits === 0).sort((a, b) => (b.outs * 2 + b.SS) - (a.outs * 2 + a.SS));
+  if (outPitches.length) {
+    const t = outPitches[0];
+    tips.push({ kind: 'good', text: `Best out pitch: <b>${esc(t.code)}</b> — ${t.outs} out${t.outs > 1 ? 's' : ''}${t.k ? ` (${t.k} K)` : ''}, no hits.` });
+  }
+  const whiff = T.filter(t => t.SS >= 2).sort((a, b) => b.SS - a.SS)[0];
+  if (whiff && !(outPitches[0] && outPitches[0].code === whiff.code)) {
+    tips.push({ kind: 'good', text: `Swings through <b>${esc(whiff.code)}</b>: ${whiff.SS} misses in ${whiff.n} seen.` });
+  }
+  const hurt = T.filter(t => t.hits > 0 && t.hits >= t.outs).sort((a, b) => b.hits - a.hits);
+  if (hurt.length) {
+    tips.push({ kind: 'bad', text: `Has hit <b>${hurt.map(t => esc(t.code)).join(', ')}</b> — ${hurt.map(t => `${esc(t.code)}: ${t.hits} hit${t.hits > 1 ? 's' : ''}${t.xbh ? ` (${t.xbh} for extra bases)` : ''}`).join('; ')}.` });
+  }
+  if (S.fpN >= 3) {
+    const r = S.fpSwing / S.fpN;
+    if (r >= 0.6) tips.push({ kind: 'info', text: `Swings at the first pitch (${S.fpSwing} of ${S.fpN}). Don't groove 0-0.` });
+    else if (r <= 0.25) tips.push({ kind: 'info', text: `Takes the first pitch (${S.fpN - S.fpSwing} of ${S.fpN}). Steal strike one.` });
+  }
+  const ks = precs.filter(x => x.last && x.ab.end && x.ab.end.type === 'K').map(x => x.p.code);
+  if (ks.length) tips.push({ kind: 'good', text: `Strikeouts came on: <b>${esc(tally(ks))}</b>.` });
+  if (S.sprayN >= 3) {
+    const pull = S.dirs.Pull, oppo = S.dirs.Oppo;
+    if (pull / S.sprayN >= 0.6) tips.push({ kind: 'info', text: `Pull hitter: ${pull} of ${S.sprayN} balls in play to the pull side.` });
+    else if (oppo / S.sprayN >= 0.5) tips.push({ kind: 'info', text: `Goes the other way: ${oppo} of ${S.sprayN} balls in play to the opposite field.` });
+  }
+  if (S.ipN >= 3) {
+    if (S.con.GB / S.ipN >= 0.6) tips.push({ kind: 'info', text: `Ground-ball hitter: ${S.con.GB} of ${S.ipN} on the ground.` });
+    else if ((S.con.FB + S.con.PU) / S.ipN >= 0.6) tips.push({ kind: 'info', text: `Hits it in the air: ${S.con.FB + S.con.PU} of ${S.ipN} fly/pop.` });
+  }
+  if (S.pa && S.pa < 3) tips.push({ kind: 'muted', text: `Small sample — only ${S.pa} plate appearance${S.pa > 1 ? 's' : ''}.` });
+  if (!tips.length) tips.push({ kind: 'muted', text: 'No clear pattern yet.' });
+  return { S, T, tips };
+}

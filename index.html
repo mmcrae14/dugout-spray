@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Dugout Spray" />
+  <meta name="theme-color" content="#0b1220" />
+  <title>Dugout Spray</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icon-180.png" />
+  <link rel="icon" type="image/png" href="icon-192.png" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div id="app">
+    <div id="banner" hidden></div>
+    <header id="top"></header>
+    <main id="main"></main>
+  </div>
+  <div id="modal" hidden></div>
+  <div id="toast" aria-live="polite"></div>
+  <input type="file" id="restoreInput" accept="application/json,.json" hidden />
+  <script src="core.js"></script>
+  <script src="xlsx.js"></script>
+  <script src="views.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
