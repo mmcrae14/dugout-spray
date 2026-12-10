@@ -15,14 +15,19 @@ After the first open it works with no internet.
   - **Spray / Scout** above the field: Scout shows what we've thrown this hitter in every game vs this team, what got them out, what they've hit, and suggestions.
   - **Undo** reverses the last tap. Tap an at-bat card to see its pitches or delete it. **More…** covers an inning ending mid at-bat, catcher's interference, pitcher change and subs.
 - **Ask**: plain-English questions ("How do we get this hitter out?", "What do we throw at 1-2?", "Who is hurting us?"). Type in the search box to find one. Pick the hitter, our pitcher, and Today / All vs this team / Season.
-- **Teams**: our pitchers and every opponent with their hitters. Search by name. Each page has a **Print / PDF** button; a team report prints one scouting page per hitter.
+- **Teams**: our pitchers and every opponent with their hitters. Search by name. Each page has **Print / PDF** and **Save as file**; a team report has one scouting page per hitter. If Print does nothing in the Home Screen app, use Save as file → Drive, then open it in Drive or Files and print from there.
 - **Games**: new game, lineup and subs, backup, restore, spreadsheet export, pitch buttons, sunlight mode.
 
 ## Keeping data safe (Google Drive)
 - Every tap is saved on the iPad immediately.
 - Install the **Google Drive** app on the iPad once.
 - **Games → Back up all games**, then pick **Drive** in the share sheet (or **Save to Files → Google Drive**). A dot on **Back up** in the top bar means there are changes since the last backup.
-- **Restore from file** → Browse → Google Drive → pick the backup. Restore only adds or updates games; it never deletes.
+- **Mark game final** opens the share sheet for a backup right away.
+- **Restore from file** → Browse → Google Drive → pick the backup. Restore only adds or updates games; it never deletes. Damaged games in a file are skipped.
+- **Chart each game on one iPad only.** Restore copies whole games: if two iPads both chart the same game, the one saved last wins.
+- Never use the app in a Safari tab on the iPad. Safari keeps separate data and can erase it after 7 days without a visit; the app shows a yellow warning if you do.
+- Deleting the Home Screen icon erases its games. Back up first.
+- The iPad holds about 5 MB, which is roughly 150 games. **Games → Display & device** shows how much is used. At the start of a new season: back up, then delete last season's games.
 
 ## Spreadsheet export
 **Games → Export spreadsheet** makes one .xlsx file (this game, all games vs a team, or every game) with 10 tabs:
@@ -30,5 +35,7 @@ Read me, Games, Pitchers, Pitch mix by count, Count grid, Pitch results, Hitters
 Send it to Drive and open it in Google Sheets. Every tab has filters on the header row.
 
 ## Updating the app
-Push the changed files and bump `CACHE` in `sw.js` (for example `dugout-spray-v2.1.1`).
-The iPad picks up the new version the second time it opens.
+1. Bump `VERSION` in `core.js` **and** `CACHE` in `sw.js` to the same number (for example `2.2.1` / `dugout-spray-v2.2.1`). The iPad only updates when `CACHE` changes.
+2. Push to `main`. GitHub Pages republishes in about a minute.
+3. The iPad downloads the whole new version in the background and switches to it the next time the app is opened. Versions are never mixed, so an update can't break a game in progress.
+4. Check **Games → Display & device → Version** on the iPad.

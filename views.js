@@ -356,7 +356,7 @@ function renderPitcherPage(pk, opps) {
     const S = pitcherSummary(ps);
     return `<tr><td class="tl">${esc(fmtDate(g.date))} vs ${esc(g.opponent)}</td><td>${S.n}</td><td>${pctStr(S.strikes, S.n)}</td><td>${S.ip}</td><td>${S.bf}</td><td>${S.k}</td><td>${S.bb + S.hbp}</td><td>${S.h}</td></tr>`;
   }).filter(Boolean);
-  return `<div class="pageHead"><h2>${esc(name)}</h2><div class="row noprint">${scopeSelect('teamPScope', sc, options)}<div class="seg">${hands}</div><button class="btn sm" data-a="print">Print / PDF</button></div></div>
+  return `<div class="pageHead"><h2>${esc(name)}</h2><div class="row noprint">${scopeSelect('teamPScope', sc, options)}<div class="seg">${hands}</div><button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
     ${statBoxes([['Pitches', P.n], ['Strike%', pctStr(P.strikes, P.n)], ['1st-pitch K%', pctStr(P.fpS, P.fpN)], ['IP', P.ip], ['K', P.k], ['BB/HBP', P.bb + P.hbp], ['Hits', P.h], ['Whiff%', pctStr(P.whiffs, P.swings)], ['Games', P.games]])}
     <div class="card"><h2>What we throw in each count</h2><p class="muted small">Row = count before the pitch. Outlined = most-used pitch.</p>${mixTable(precs)}</div>
     <div class="card"><h2>How each pitch did</h2>${pitcherPitchTable(byPitch(precs))}</div>
@@ -374,7 +374,7 @@ function renderTeamPage(tk, opps) {
   const S = hitterSummary(abs);
   const nk = teamNoteKey(o.name);
   return `<div class="pageHead"><h2>${esc(o.name)}</h2><div class="row noprint">${scopeSelect('teamTScope', sc, options)}
-      <button class="btn sm" data-a="exportTeam" data-k="${esc(o.key)}">Excel for ${esc(o.name)}</button><button class="btn sm" data-a="print">Print / PDF</button></div></div>
+      <button class="btn sm" data-a="exportTeam" data-k="${esc(o.key)}">Excel for ${esc(o.name)}</button><button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
     ${statBoxes([['Games', games.length], ['PA', S.pa], ['AVG', avg3(S.h, S.ab)], ['K', S.k], ['BB/HBP', S.bb + S.hbp], ['XBH', S.d2 + S.d3 + S.hr], ['GB%', pctStr(S.con.GB, S.ipN)], ['1st-pitch swing', pctStr(S.fpSwing, S.fpN)], ['Whiff%', pctStr(S.whiffs, S.swings)]])}
     <div class="card"><h2>Hitters</h2><p class="muted small noprint">Tap a hitter for the full scouting card.</p>${hitterRowsTable(groups, { link: true })}</div>
     <div class="grid2">
@@ -404,7 +404,7 @@ function renderHitterPage(hk, oppName) {
   const name = r0.hname, bats = r0.bats;
   const nk = hitterNoteKey(oppName, name);
   return `<div class="pageHead"><h2>${r0.num ? '#' + esc(r0.num) + ' ' : ''}${esc(name)} <span class="tag">${esc(bats)}</span> <span class="muted small">${esc(oppName)}</span></h2>
-      <div class="row noprint"><button class="btn sm" data-a="teamSel" data-t="team" data-k="${esc(norm(oppName))}">← ${esc(oppName)}</button>${scopeSelect('teamHScope', sc, options)}<button class="btn sm" data-a="print">Print / PDF</button></div></div>
+      <div class="row noprint"><button class="btn sm" data-a="teamSel" data-t="team" data-k="${esc(norm(oppName))}">← ${esc(oppName)}</button>${scopeSelect('teamHScope', sc, options)}<button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
     ${hitterSummaryBoxes(hitterSummary(recs), bats)}
     <div class="grid2">
       <div class="card"><h2>Spray</h2>${sprayBlock(recs, 'sprayMid')}</div>

@@ -419,11 +419,37 @@ function renderGames() {
       <div class="card">
         <h2>Display & device</h2>
         <div class="row"><button class="btn ${settings.sun ? 'on' : ''}" data-a="toggleSun">☀︎ Sunlight mode ${settings.sun ? 'on' : 'off'}</button></div>
-        <div class="muted small">Running as: <b>${standalone ? 'Home Screen app ✓' : 'Safari tab — add to Home Screen for offline use'}</b><br><span id="persistStatus"></span><br>Version ${VERSION}</div>
+        <div class="muted small">Running as: <b>${standalone ? 'Home Screen app ✓' : 'Safari tab — add to Home Screen for offline use'}</b><br><span id="persistStatus"></span><br>${storageLineHTML()}<br>Version ${VERSION}</div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Game-day checklist</h2>
+      <div class="grid2 checklist">
+        <div><b>Before</b><ul>
+          <li>Open the app from the <b>Home Screen icon</b>, not Safari.</li>
+          <li>Games → <b>New game</b> → opponent → <b>Use last lineup vs this opponent</b> → fix names.</li>
+          <li>Spell names the same every time. That is how a hitter's history follows them.</li></ul></div>
+        <div><b>During</b><ul>
+          <li>Tap <b>pitch + result</b> for every pitch. Wrong tap? <b>Undo</b>.</li>
+          <li>Pitching change: tap <b>P:</b> in the top bar. Sub: More… → Edit lineup → <b>Sub</b>.</li>
+          <li>Coach asks something? <b>Scout</b> above the field, or the <b>Ask</b> tab.</li></ul></div>
+        <div><b>After</b><ul>
+          <li>Games → <b>Mark game final</b>. The share sheet opens: tap <b>Drive</b>.</li>
+          <li>Check the backup file shows up in Google Drive.</li></ul></div>
+        <div><b>Rules</b><ul>
+          <li>Chart each game on <b>one iPad only</b>. Other devices get it with <b>Restore from file</b>.</li>
+          <li>Never delete the Home Screen app without a fresh backup; that erases its games.</li></ul></div>
       </div>
     </div>
     ${installTipHTML()}
   </div>`;
+}
+function storageLineHTML() {
+  const used = storageBytes(), p = pct(used, STORAGE_LIMIT);
+  const mb = (used / 1048576).toFixed(1);
+  return p >= 70
+    ? `<span class="backupDot">Storage: ${mb} MB of about 5 MB (${p}%). Back up, then delete old seasons' games.</span>`
+    : `Storage: ${mb} MB of about 5 MB (${p}%)`;
 }
 function updatePersistStatus() {
   const el = document.getElementById('persistStatus');
@@ -452,7 +478,8 @@ function slugify(s) { return norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/
 
 async function backup() {
   const data = { app: 'dugout-spray', v: 2, exportedAt: new Date().toISOString(), settings: { codes: settings.codes }, notes, games: allGames() };
-  const name = `dugout-spray-backup-${todayISO()}.json`;
+  const d = new Date();
+  const name = `dugout-spray-backup-${todayISO()}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.json`;
   const res = await shareFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), name, 'application/json');
   if (res === 'cancelled') { toast('Backup cancelled — nothing saved'); return; }
   settings.lastBackupAt = Date.now();
@@ -473,9 +500,9 @@ function restoreFromFile(file) {
     let data;
     try { data = JSON.parse(reader.result); } catch (e) { toast('That file is not a Dugout Spray backup'); return; }
     if (!data || data.app !== 'dugout-spray' || !Array.isArray(data.games)) { toast('That file is not a Dugout Spray backup'); return; }
-    let added = 0, updated = 0;
+    let added = 0, updated = 0, skipped = 0;
     for (const g of data.games) {
-      if (!g || !g.id || !Array.isArray(g.atBats)) continue;
+      if (!validGame(g)) { skipped++; continue; }
       const mine = loadGame(g.id);
       if (!mine) { cache.delete(g.id); saveRaw(g); added++; }
       else if ((g.updatedAt || 0) > (mine.updatedAt || 0)) { cache.delete(g.id); saveRaw(g); updated++; if (game && game.id === g.id) setGame(g); }
@@ -485,7 +512,7 @@ function restoreFromFile(file) {
       saveNotes();
     }
     if (!game && index.length) setGame(loadGame(latestGameId()));
-    toast(`Restore done: ${added} added, ${updated} updated`);
+    toast(`Restore done: ${added} added, ${updated} updated${skipped ? `, ${skipped} damaged game${skipped > 1 ? 's' : ''} skipped` : ''}`);
     render();
   };
   reader.readAsText(file);
@@ -494,7 +521,7 @@ function exportCSV() {
   const { games, slug } = gamesForExport(ui.exportScope);
   if (!games.length) { toast('No games in that selection'); return; }
   const cols = ['date', 'opponent', 'inning', 'pitcher', 'slot', 'hitter', 'bats', 'ab_id', 'pitch_no', 'count', 'pitch', 'result', 'ab_result', 'contact', 'spray_x', 'spray_y'];
-  const q = v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const q = v => { let s = String(v == null ? '' : v); if (/^[=+\-@]/.test(s) && isNaN(Number(s))) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const lines = [cols.join(',')];
   for (const g of sortGames(games).reverse()) for (const ab of g.atBats) {
     const h = hitter(g, ab.batterId);
@@ -506,6 +533,33 @@ function exportCSV() {
     });
   }
   shareFile(new Blob([lines.join('\n')], { type: 'text/csv' }), `dugout-spray-${slugify(slug)}.csv`, 'text/csv');
+}
+
+// The Teams page as a standalone, printable file (light theme, one page per hitter).
+// Save it to Drive or Files; open it there and use Share → Print, or print from a computer.
+async function saveReport() {
+  const src = document.querySelector('.tmain');
+  if (!src) return;
+  let css = '';
+  try { css = await (await fetch('app.css')).text(); } catch (e) { /* offline with no cache: plain file */ }
+  css = css.replace('@media print {', '@media all {');
+  const clone = src.cloneNode(true);
+  const live = src.querySelectorAll('textarea');
+  clone.querySelectorAll('textarea').forEach((t, i) => {
+    const v = live[i] ? live[i].value : '';
+    const div = document.createElement('div');
+    div.className = 'note'; div.style.whiteSpace = 'pre-wrap'; div.style.minHeight = '0';
+    div.textContent = v || '—';
+    t.replaceWith(div);
+  });
+  const h = src.querySelector('h2');
+  const title = h ? h.textContent.replace(/\s+/g, ' ').trim() : 'Report';
+  const html = `<!doctype html><html lang="en" data-theme="sun"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} — Dugout Spray</title><style>${css}\nhtml,body{overflow:auto!important;height:auto!important}</style></head>
+<body><div id="app"><main id="main"><div class="teams"><section class="tmain">${clone.innerHTML}</section></div></main></div>
+<p style="color:#666;font:12px sans-serif;margin:16px">Dugout Spray report · ${esc(new Date().toLocaleString())}</p></body></html>`;
+  const res = await shareFile(new Blob([html], { type: 'text/html' }), `dugout-spray-report-${slugify(title) || 'report'}.html`, 'text/html');
+  if (res !== 'cancelled') toast('Report file created');
 }
 
 /* ---------------- modals ---------------- */
@@ -618,6 +672,9 @@ function saveSetup() {
         const id = uid('h');
         g.hitters[id] = { id, name, num: r.num.trim(), bats: r.bats };
         order.push(id);
+        // Pinch hitter mid at-bat: the substitute inherits the count (the pitches stay on the record).
+        const open = r.oldHid ? openAB(g, r.oldHid) : null;
+        if (open) { open.batterId = id; open.subFor = r.oldHid; }
       }
     });
     const cur = curBid(g);
@@ -763,7 +820,7 @@ const actions = {
   editGame() { if (game) openSetup('edit'); },
   slotPlus() { readSetup(); if (ui.setup.rows.length < 12) ui.setup.rows.push({ hid: null, name: '', num: '', bats: 'R' }); renderSetup(); },
   slotMinus() { readSetup(); if (ui.setup.rows.length > 1) ui.setup.rows.pop(); renderSetup(); },
-  subIn(d) { readSetup(); const r = ui.setup.rows[Number(d.i)]; r.hid = null; r.name = ''; r.num = ''; renderSetup(); const el = $('#modal').querySelectorAll('[data-f=name]')[Number(d.i)]; if (el) el.focus(); },
+  subIn(d) { readSetup(); const r = ui.setup.rows[Number(d.i)]; if (r.hid) r.oldHid = r.hid; r.hid = null; r.name = ''; r.num = ''; renderSetup(); const el = $('#modal').querySelectorAll('[data-f=name]')[Number(d.i)]; if (el) el.focus(); },
   copyLineup() {
     readSetup();
     const prev = previousLineup(ui.setup.opponent);
@@ -775,7 +832,7 @@ const actions = {
   saveSetup() { saveSetup(); },
   endGame() {
     mutate(game.endedAt ? 'Reopen game' : 'Mark final', g => { g.endedAt = g.endedAt ? null : Date.now(); });
-    if (game.endedAt) toast('Marked final — tap “Back up all games” to save a copy to Google Drive');
+    if (game.endedAt) backup();   // opens the share sheet right away: pick Drive
   },
   openGame(d) {
     if (ui.flow) { toast('Finish or cancel the ball in play first'); return; }
@@ -805,6 +862,7 @@ const actions = {
   exportXlsx() { exportXlsx(ui.exportScope); },
   exportTeam(d) { exportXlsx('opp:' + d.k); },
   print() { window.print(); },
+  saveReport() { saveReport(); },
   saveCodes() {
     const raw = ($('#codesInput').value || '').split(',').map(s => s.trim().toUpperCase()).filter(s => s && s !== UNKNOWN);
     const codes = [...new Set(raw)];
@@ -923,6 +981,14 @@ rebuildIndex();
   setGame(g || null);
 }
 render();
+
+// On an iPad/iPhone Safari tab, data is separate from the Home Screen app and Safari may erase it
+// after 7 days without a visit. Say so every time until they switch.
+{
+  const standalone = window.navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
+  const appleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (appleTouch && !standalone) banner('⚠️ You are in a Safari tab. Games saved here are separate from the Home Screen app, and Safari can erase them after 7 days. Use Share → Add to Home Screen and open it from the icon.');
+}
 
 const isLocal = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && !/[?&]sw=1/.test(location.search);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !isLocal) {

@@ -1,10 +1,12 @@
-/* Dugout Spray service worker: serves the app from the cache so it opens
-   with no internet. Fetches updates in the background; the next launch uses them. */
-const CACHE = 'dugout-spray-v2.1.0';
+/* Dugout Spray service worker: serves the app from the cache so it opens with no internet.
+   Updates are all-or-nothing: bumping CACHE makes the iPad download every file fresh into a new
+   cache, and the next launch switches over at once. Files are never mixed across versions.
+   Keep CACHE in step with VERSION in core.js. */
+const CACHE = 'dugout-spray-v2.2.0';
 const ASSETS = ['./', './index.html', './app.css', './core.js', './xlsx.js', './views.js', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(
@@ -18,12 +20,8 @@ self.addEventListener('fetch', e => {
     caches.open(CACHE).then(async cache => {
       const cached = await cache.match(req, { ignoreSearch: true }) ||
         (req.mode === 'navigate' ? await cache.match('./index.html') : undefined);
-      const network = fetch(req).then(res => {
-        if (res && res.ok) cache.put(req, res.clone());
-        return res;
-      }).catch(() => undefined);
-      if (cached) { e.waitUntil(network); return cached; }
-      return (await network) || new Response('Offline', { status: 503 });
+      if (cached) return cached;
+      try { return await fetch(req); } catch (err) { return new Response('Offline', { status: 503 }); }
     })
   );
 });

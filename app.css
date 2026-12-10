@@ -388,6 +388,9 @@ table.t tr.click:active td { background: var(--panel2); }
 .pageHead select { max-width: 260px; }
 .sprayMid { position: relative; height: 330px; }
 .printOnly { display: none; }
+.checklist ul { margin: 6px 0 0; padding-left: 18px; }
+.checklist li { margin: 3px 0; font-size: 14px; color: var(--muted); }
+.checklist li b { color: var(--text); }
 @media (max-width: 900px), (orientation: portrait) {
   .teams { grid-template-columns: minmax(0, 1fr); grid-template-rows: 210px minmax(0, 1fr); }
   .tside { border-right: 0; border-bottom: 1px solid var(--line); }

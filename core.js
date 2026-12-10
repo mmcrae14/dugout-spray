@@ -2,7 +2,7 @@
    Loaded first; the other scripts share these top-level names. */
 'use strict';
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const K = {
   settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes',
   game: id => 'ds2.game.' + id
@@ -146,7 +146,7 @@ function rebuildIndex() {
         const id = key.slice(GAME_PREFIX.length);
         if (!known.has(id)) {
           const g = lsGet(key, null);
-          if (g && g.id) { index.push(summary(g)); changed = true; }
+          if (validGame(g)) { index.push(summary(g)); changed = true; }
         }
       }
     }
@@ -155,13 +155,27 @@ function rebuildIndex() {
   index = index.filter(s => { try { return localStorage.getItem(K.game(s.id)) != null; } catch (e) { return true; } });
   if (changed || index.length !== before) lsSet(K.index, index);
 }
+// A game must have this shape or the stats screens can't read it (guards against bad restore files).
+function validGame(g) {
+  return !!(g && typeof g.id === 'string' && g.id && Array.isArray(g.atBats) && Array.isArray(g.order) && g.order.length &&
+    g.hitters && typeof g.hitters === 'object' && Array.isArray(g.pitchers) && g.pitchers.length &&
+    g.atBats.every(a => a && Array.isArray(a.pitches)));
+}
 function loadGame(id) {
   if (!id) return null;
   if (game && game.id === id) return game;
   if (cache.has(id)) return cache.get(id);
   const g = lsGet(K.game(id), null);
-  if (g) cache.set(id, g);
+  if (!validGame(g)) return null;
+  cache.set(id, g);
   return g;
+}
+// Rough size of everything this app keeps on the iPad (localStorage stores 2 bytes per character).
+const STORAGE_LIMIT = 5 * 1024 * 1024;
+function storageBytes() {
+  let n = 0;
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('ds2.')) n += (k.length + (localStorage.getItem(k) || '').length) * 2; } } catch (e) { /* ignore */ }
+  return n;
 }
 function allGames() { return index.map(s => loadGame(s.id)).filter(Boolean); }
 function saveGame(g) {
