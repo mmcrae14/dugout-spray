@@ -246,7 +246,7 @@ function renderChart() {
   const left = `
     <div class="card hhead">
       <div class="who">
-        <div class="nm ell">${h.num ? '#' + esc(h.num) + ' ' : ''}${esc(h.name)} <span class="tag">${esc(h.bats || 'R')}</span></div>
+        <div class="nm ell">${h.num ? '#' + esc(h.num) + ' ' : ''}${esc(h.name)} <span class="tag">${esc(h.bats || 'R')}</span>${h.pos ? ` <span class="tag">${esc(h.pos)}</span>` : ''}</div>
         <div class="line ell">Today: ${esc(lineFor(myABs))}${pastRecs.length ? ` · Before: ${esc(lineFor(pastRecs.map(r => r.ab)))}` : ''}</div>
         ${firstTip ? `<div class="line ell tipline ${firstTip.kind}">${firstTip.text}</div>` : noteText ? `<div class="line ell">📝 ${esc(noteText)}</div>` : ''}
       </div>
@@ -520,7 +520,7 @@ function restoreFromFile(file) {
 function exportCSV() {
   const { games, slug } = gamesForExport(ui.exportScope);
   if (!games.length) { toast('No games in that selection'); return; }
-  const cols = ['date', 'opponent', 'inning', 'pitcher', 'slot', 'hitter', 'bats', 'ab_id', 'pitch_no', 'count', 'pitch', 'result', 'ab_result', 'contact', 'spray_x', 'spray_y'];
+  const cols = ['date', 'opponent', 'inning', 'pitcher', 'slot', 'hitter', 'pos', 'bats', 'ab_id', 'pitch_no', 'count', 'pitch', 'result', 'ab_result', 'contact', 'spray_x', 'spray_y'];
   const q = v => { let s = String(v == null ? '' : v); if (/^[=+\-@]/.test(s) && isNaN(Number(s))) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const lines = [cols.join(',')];
   for (const g of sortGames(games).reverse()) for (const ab of g.atBats) {
@@ -528,7 +528,7 @@ function exportCSV() {
     ab.pitches.forEach((p, i) => {
       const last = i === ab.pitches.length - 1;
       const e = last && ab.end ? ab.end : null;
-      lines.push([g.date, g.opponent, ab.inning, pitcherName(g, p.pid), g.order.indexOf(ab.batterId) + 1 || '', h.name, h.bats, ab.id, i + 1, `${p.b}-${p.s}`, p.code, PR_LABEL[p.r],
+      lines.push([g.date, g.opponent, ab.inning, pitcherName(g, p.pid), g.order.indexOf(ab.batterId) + 1 || '', h.name, h.pos || '', h.bats, ab.id, i + 1, `${p.b}-${p.s}`, p.code, PR_LABEL[p.r],
         e ? endLabel(ab) : '', e ? e.contact || '' : '', e && e.spray ? e.spray.x.toFixed(3) : '', e && e.spray ? e.spray.y.toFixed(3) : ''].map(q).join(','));
     });
   }
@@ -576,12 +576,12 @@ function openSetup(mode) {
   if (mode === 'edit' && game) {
     ui.setup = {
       mode, opponent: game.opponent, date: game.date, pitcher: '',
-      rows: game.order.map(id => { const h = hitter(game, id); return { hid: id, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', bats: h.bats || 'R' }; })
+      rows: game.order.map(id => { const h = hitter(game, id); return { hid: id, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', pos: h.pos || '', bats: h.bats || 'R' }; })
     };
   } else {
     ui.setup = {
       mode: 'new', opponent: '', date: todayISO(), pitcher: '',
-      rows: Array.from({ length: 9 }, () => ({ hid: null, name: '', num: '', bats: 'R' }))
+      rows: Array.from({ length: 9 }, () => ({ hid: null, name: '', num: '', pos: '', bats: 'R' }))
     };
   }
   renderSetup();
@@ -596,6 +596,7 @@ function readSetup() {
     if (!st.rows[i]) return;
     st.rows[i].num = row.querySelector('[data-f=num]').value;
     st.rows[i].name = row.querySelector('[data-f=name]').value;
+    st.rows[i].pos = row.querySelector('[data-f=pos]').value.trim().toUpperCase();
     st.rows[i].bats = row.querySelector('[data-f=bats]').value;
   });
 }
@@ -604,9 +605,10 @@ function renderSetup() {
   const opps = [...new Set(index.map(s => s.opponent))].filter(Boolean);
   const pitchers = [...new Set(allGames().flatMap(g => g.pitchers.map(p => p.name)))];
   const rows = st.rows.map((r, i) => `<div class="luRow">
-      <span class="slot">${i + 1}</span>
+      <span class="slot ${r.scan || ''}">${i + 1}</span>
       <input class="inp" data-f="num" placeholder="#" value="${esc(r.num)}" inputmode="numeric" />
-      <input class="inp" data-f="name" placeholder="Hitter ${i + 1}" value="${esc(r.name)}" autocapitalize="words" autocomplete="off" />
+      <input class="inp" data-f="name" placeholder="Hitter ${i + 1}" value="${esc(r.name)}" autocapitalize="words" autocomplete="off" ${r.scan ? `title="${r.scan === 'match' ? 'Matched to an earlier game' + (r.read && r.read !== r.name ? ' (card read “' + esc(r.read) + '”)' : '') : 'New name — check it against the card'}"` : ''} />
+      <input class="inp" data-f="pos" placeholder="Pos" value="${esc(r.pos || '')}" list="posList" maxlength="4" autocapitalize="characters" autocomplete="off" />
       <select class="inp" data-f="bats">${['R', 'L', 'S'].map(b => `<option ${r.bats === b ? 'selected' : ''}>${b}</option>`).join('')}</select>
       ${st.mode === 'edit' && r.hid ? `<button class="btn sm" data-a="subIn" data-i="${i}" title="Replace with a substitute">Sub</button>` : '<span></span>'}
     </div>`).join('');
@@ -619,10 +621,13 @@ function renderSetup() {
         ${st.mode === 'new' ? `<div><label class="f">Our starting pitcher</label><input class="inp" id="suPitcher" list="pList" value="${esc(st.pitcher)}" placeholder="Pitcher name" autocapitalize="words" autocomplete="off" /></div>` : ''}
       </div>
       <datalist id="oppList">${opps.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
+      <datalist id="posList">${POSITIONS.map(o => `<option value="${o}">`).join('')}</datalist>
+      ${st.scanNote ? `<div class="scanNote">${st.scanNote}</div>` : ''}
       <datalist id="pList">${pitchers.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
       <div class="row" style="justify-content:space-between">
         <div class="secTitle" style="margin:0">Their lineup</div>
         <div class="row">
+          <button class="btn sm primary" data-a="scanLineup">📷 Scan lineup card</button>
           ${st.mode === 'new' ? `<button class="btn sm" data-a="copyLineup">Use last lineup vs this opponent</button>` : ''}
           <button class="btn sm" data-a="slotMinus" ${st.rows.length <= 1 ? 'disabled' : ''}>− slot</button>
           <button class="btn sm" data-a="slotPlus" ${st.rows.length >= 12 ? 'disabled' : ''}>+ slot</button>
@@ -633,6 +638,56 @@ function renderSetup() {
     </div>
     <div class="pf"><button class="btn ghost" data-a="closeModal">Cancel</button><button class="btn primary" data-a="saveSetup">${st.mode === 'edit' ? 'Save' : 'Start game'}</button></div>
   </div>`);
+}
+// Everyone we've charted on this team, newest game first (used to fix names read off a card).
+function knownRoster(opp) {
+  const seen = new Map();
+  for (const g of sortGames(teamGames(opp))) for (const id of Object.keys(g.hitters)) {
+    const h = g.hitters[id];
+    if (isPlaceholder(h.name) || seen.has(norm(h.name))) continue;
+    seen.set(norm(h.name), { name: h.name, num: h.num || '', bats: h.bats || 'R', pos: h.pos || '' });
+  }
+  return [...seen.values()];
+}
+function renderScan() {
+  const st = ui.setup;
+  const known = index.find(x => norm(x.opponent) === norm(st.opponent));
+  if (known) st.opponent = known.opponent;   // use the saved spelling of the team
+  const roster = st.opponent.trim() ? knownRoster(st.opponent) : [];
+  openModal(`<div class="panel">
+    <div class="ph"><h2>Scan lineup card</h2><button class="btn sm ghost" data-a="scanBack">Back</button></div>
+    <div class="pb">
+      <ol class="scanSteps">
+        <li>Tap in the box below, then tap <b>Scan Text</b> (the icon of a page in a frame) in the bar that pops up or above the keyboard.</li>
+        <li>Point the camera at the lineup card so every name is inside the frame, then tap <b>Insert</b>.</li>
+        <li>Tap <b>Read lineup</b>. You'll get the lineup back to check before you save.</li>
+      </ol>
+      <p class="muted small" style="margin:0">No Scan Text button? Take a photo with the Camera app, open it, tap the <b>Live Text</b> button (bottom corner), then <b>Copy All</b>, and paste it here. Typing the names works too, one hitter per line.</p>
+      <textarea class="note" id="scanText" style="min-height:220px" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="1  12  Tyler Brooks  SS
+2  7  Luis Ortega  CF
+…">${esc(st.scanText || '')}</textarea>
+      <p class="muted small" style="margin:0">${roster.length ? `Names are matched to the <b>${roster.length} hitters</b> already charted vs ${esc(st.opponent)}, so spelling, numbers and bats stay consistent.` : st.opponent.trim() ? `No earlier games vs ${esc(st.opponent)}, so names are used as read.` : 'Tip: enter the opponent first so names can be matched to earlier games.'}</p>
+    </div>
+    <div class="pf"><button class="btn ghost" data-a="scanBack">Back</button><button class="btn primary" data-a="readLineup">Read lineup</button></div>
+  </div>`);
+}
+function readLineup() {
+  const st = ui.setup;
+  const text = ($('#scanText') || {}).value || '';
+  st.scanText = text;
+  const rows = parseLineupText(text, st.opponent.trim() ? knownRoster(st.opponent) : []);
+  if (!rows.length) { toast('No names found — try scanning again, or type one hitter per line'); return; }
+  // Editing a game: keep each slot's hitter (so their at-bats stay) and update the details.
+  st.rows = rows.map((r, i) => ({
+    hid: st.mode === 'edit' && st.rows[i] ? st.rows[i].hid : null,
+    name: r.name, num: r.num || '', pos: r.pos || '', bats: r.bats || 'R',
+    scan: r.matched ? 'match' : 'new', read: r.read || ''
+  }));
+  const m = rows.filter(r => r.matched).length;
+  st.scanNote = `Read <b>${rows.length} hitters</b> from the card.` +
+    (m ? ` <span class="okText">${m} matched earlier games</span> (green numbers).` : '') +
+    (rows.length - m ? ` <b>Check the ${rows.length - m === rows.length ? '' : 'other '}names, numbers and positions against the card</b>, then save.` : ' Check, then save.');
+  renderSetup();
 }
 function previousLineup(opp) {
   if (!opp) return null;
@@ -666,11 +721,11 @@ function saveSetup() {
     st.rows.forEach((r, i) => {
       const name = r.name.trim() || `Hitter ${i + 1}`;
       if (r.hid && g.hitters[r.hid]) {
-        Object.assign(g.hitters[r.hid], { name, num: r.num.trim(), bats: r.bats });
+        Object.assign(g.hitters[r.hid], { name, num: r.num.trim(), bats: r.bats, pos: (r.pos || '').trim().toUpperCase() });
         order.push(r.hid);
       } else {
         const id = uid('h');
-        g.hitters[id] = { id, name, num: r.num.trim(), bats: r.bats };
+        g.hitters[id] = { id, name, num: r.num.trim(), bats: r.bats, pos: (r.pos || '').trim().toUpperCase() };
         order.push(id);
         // Pinch hitter mid at-bat: the substitute inherits the count (the pitches stay on the record).
         const open = r.oldHid ? openAB(g, r.oldHid) : null;
@@ -818,14 +873,18 @@ const actions = {
   },
   newGame() { openSetup('new'); },
   editGame() { if (game) openSetup('edit'); },
-  slotPlus() { readSetup(); if (ui.setup.rows.length < 12) ui.setup.rows.push({ hid: null, name: '', num: '', bats: 'R' }); renderSetup(); },
+  slotPlus() { readSetup(); if (ui.setup.rows.length < 12) ui.setup.rows.push({ hid: null, name: '', num: '', pos: '', bats: 'R' }); renderSetup(); },
+  scanLineup() { readSetup(); renderScan(); },
+  scanBack() { const t = $('#scanText'); if (t) ui.setup.scanText = t.value; renderSetup(); },
+  readLineup() { readLineup(); },
   slotMinus() { readSetup(); if (ui.setup.rows.length > 1) ui.setup.rows.pop(); renderSetup(); },
   subIn(d) { readSetup(); const r = ui.setup.rows[Number(d.i)]; if (r.hid) r.oldHid = r.hid; r.hid = null; r.name = ''; r.num = ''; renderSetup(); const el = $('#modal').querySelectorAll('[data-f=name]')[Number(d.i)]; if (el) el.focus(); },
   copyLineup() {
     readSetup();
     const prev = previousLineup(ui.setup.opponent);
     if (!prev) { toast(ui.setup.opponent ? 'No earlier game vs ' + ui.setup.opponent : 'Enter the opponent first'); return; }
-    ui.setup.rows = prev.order.map(id => { const h = hitter(prev, id); return { hid: null, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', bats: h.bats || 'R' }; });
+    ui.setup.rows = prev.order.map(id => { const h = hitter(prev, id); return { hid: null, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', pos: h.pos || '', bats: h.bats || 'R' }; });
+    ui.setup.scanNote = '';
     renderSetup();
     toast('Copied lineup from ' + fmtDate(prev.date));
   },

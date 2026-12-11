@@ -155,7 +155,7 @@ function hitterRowsTable(groups, opts) {
     const last = gr.recs.filter(r => r.ab.end && r.ab.end.type !== 'NR').slice(-1)[0];
     const link = opts.link ? `data-a="openHitter" data-k="${esc(gr.hkey)}" data-opp="${esc(gr.opp)}"` : '';
     return `<tr ${link} class="${opts.link ? 'click' : ''}">
-      <td>${gr.slot < 99 ? gr.slot : ''}</td><td class="tl"><b>${esc(gr.name)}</b> <span class="muted">${esc(gr.bats)}</span></td>
+      <td>${gr.slot < 99 ? gr.slot : ''}</td><td class="tl"><b>${esc(gr.name)}</b> <span class="muted">${esc(gr.bats)}${gr.pos ? ' · ' + esc(gr.pos) : ''}</span></td>
       <td>${S.pa}</td><td>${S.h}-${S.ab}</td><td>${avg3(S.h, S.ab)}</td><td>${S.d2 + S.d3 + S.hr}</td><td>${S.k}</td><td>${S.bb + S.hbp}</td>
       <td>${pctStr(S.con.GB, S.ipN)}</td><td>${gr.bats === 'S' ? '—' : pctStr(S.dirs.Pull, S.sprayN)}</td>
       <td class="tl">${last ? esc(endLabel(last.ab)) + ' on ' + esc(lastCode(last.ab)) : ''}</td></tr>`;
@@ -474,13 +474,13 @@ function buildWorkbook(games, scopeLabel) {
   sheets.push({ name: 'Pitch results', rows: pr });
   // Hitters
   const groups = groupHitters(abs);
-  const hr = [['Opponent', 'Hitter', '#', 'Bats', 'Games', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'AVG', 'K', 'BB', 'HBP', 'GB', 'LD', 'FB', 'PU', 'Bunt', 'Pull %', 'Middle %', 'Oppo %', '1st-pitch swing %', 'Whiff %', 'Best out pitch', 'Has hit']];
+  const hr = [['Opponent', 'Hitter', '#', 'Bats', 'Pos', 'Games', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'AVG', 'K', 'BB', 'HBP', 'GB', 'LD', 'FB', 'PU', 'Bunt', 'Pull %', 'Middle %', 'Oppo %', '1st-pitch swing %', 'Whiff %', 'Best out pitch', 'Has hit']];
   for (const gr of groups) {
     const S = hitterSummary(gr.recs);
     const { T } = scoutPlan(gr.recs, pitches.filter(x => x.hkey === gr.hkey));
     const best = T.filter(t => t.outs > 0 && t.hits === 0).sort((a, b) => b.outs - a.outs)[0];
     const hurt = T.filter(t => t.hits > 0).map(t => `${t.code} (${t.hits})`).join(', ');
-    hr.push([gr.opp, gr.name, gr.num || '', gr.bats, S.games, S.pa, S.ab, S.h, S.d2, S.d3, S.hr, S.ab ? Math.round(S.h / S.ab * 1000) / 1000 : '', S.k, S.bb, S.hbp,
+    hr.push([gr.opp, gr.name, gr.num || '', gr.bats, gr.pos || '', S.games, S.pa, S.ab, S.h, S.d2, S.d3, S.hr, S.ab ? Math.round(S.h / S.ab * 1000) / 1000 : '', S.k, S.bb, S.hbp,
       S.con.GB, S.con.LD, S.con.FB, S.con.PU, S.con.BU,
       gr.bats === 'S' ? '' : pct(S.dirs.Pull, S.sprayN), pct(S.dirs.Middle, S.sprayN), gr.bats === 'S' ? '' : pct(S.dirs.Oppo, S.sprayN),
       pct(S.fpSwing, S.fpN), pct(S.whiffs, S.swings), best ? best.code : '', hurt]);
@@ -491,11 +491,11 @@ function buildWorkbook(games, scopeLabel) {
   for (const gr of groups) for (const t of byPitch(pitches.filter(x => x.hkey === gr.hkey))) hv.push([gr.opp, gr.name, t.code, t.n, t.SS + t.F + t.X, t.SS, t.F, t.CS, t.B, t.ipEnd, t.hits, t.outs, t.k]);
   sheets.push({ name: 'Hitter vs pitch', rows: hv });
   // At-bats
-  const ar = [['Date', 'Opponent', 'Inning', 'Pitcher', 'Slot', 'Hitter', 'Bats', 'Pitches', 'Sequence', 'Final count', 'Final pitch', 'Result', 'Contact', 'In-play result', 'Direction', 'Spray X', 'Spray Y']];
+  const ar = [['Date', 'Opponent', 'Inning', 'Pitcher', 'Slot', 'Hitter', 'Pos', 'Bats', 'Pitches', 'Sequence', 'Final count', 'Final pitch', 'Result', 'Contact', 'In-play result', 'Direction', 'Spray X', 'Spray Y']];
   for (const r of abs) {
     const ab = r.ab, e = ab.end || {};
     const [b, s] = countAfter(ab);
-    ar.push([r.g.date, r.opp, ab.inning, r.pname, r.g.order.indexOf(ab.batterId) + 1 || '', r.hname, r.bats, ab.pitches.length,
+    ar.push([r.g.date, r.opp, ab.inning, r.pname, r.g.order.indexOf(ab.batterId) + 1 || '', r.hname, r.pos, r.bats, ab.pitches.length,
       ab.pitches.map(p => `${p.code}-${PR_SHORT[p.r]}`).join(' '), ab.pitches.length ? `${ab.pitches[ab.pitches.length - 1].b}-${ab.pitches[ab.pitches.length - 1].s}` : `${b}-${s}`,
       lastCode(ab), endLabel(ab), e.contact || '', e.type === 'IP' ? e.result : '', e.spray ? sprayDir(e.spray, r.bats) : '',
       e.spray ? Math.round(e.spray.x * 1000) / 1000 : '', e.spray ? Math.round(e.spray.y * 1000) / 1000 : '']);

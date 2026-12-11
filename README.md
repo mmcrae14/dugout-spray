@@ -16,6 +16,7 @@ After the first open it works with no internet.
   - **Undo** reverses the last tap. Tap an at-bat card to see its pitches or delete it. **More…** covers an inning ending mid at-bat, catcher's interference, pitcher change and subs.
 - **Ask**: plain-English questions ("How do we get this hitter out?", "What do we throw at 1-2?", "Who is hurting us?"). Type in the search box to find one. Pick the hitter, our pitcher, and Today / All vs this team / Season.
 - **Teams**: our pitchers and every opponent with their hitters. Search by name. Each page has **Print / PDF** and **Save as file**; a team report has one scouting page per hitter. If Print does nothing in the Home Screen app, use Save as file → Drive, then open it in Drive or Files and print from there.
+- **Scan a lineup card** (New game → 📷 Scan lineup card): tap the box, tap **Scan Text** and point the iPad at the card. You can also take a photo, use Live Text → Copy All, and paste. The app pulls out batting order, jersey #, name, position and bats (L/R/S, if written). It matches names to hitters already charted for that team: spelling is corrected, and # and bats are filled in from earlier games. Matched rows show a green number, new names an orange one. Check them, then save. It's all done on the iPad with no internet needed.
 - **Games**: new game, lineup and subs, backup, restore, spreadsheet export, pitch buttons, sunlight mode.
 
 ## Keeping data safe (Google Drive)

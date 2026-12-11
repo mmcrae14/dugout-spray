@@ -2,7 +2,7 @@
    Loaded first; the other scripts share these top-level names. */
 'use strict';
 
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 const K = {
   settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes',
   game: id => 'ds2.game.' + id
@@ -209,7 +209,7 @@ function newGameObj({ opponent, date, pitcherName, rows }) {
   const hitters = {}, order = [];
   rows.forEach((r, i) => {
     const id = uid('h');
-    hitters[id] = { id, name: (r.name || '').trim() || `Hitter ${i + 1}`, num: (r.num || '').trim(), bats: r.bats || 'R' };
+    hitters[id] = { id, name: (r.name || '').trim() || `Hitter ${i + 1}`, num: (r.num || '').trim(), bats: r.bats || 'R', pos: (r.pos || '').trim().toUpperCase() };
     order.push(id);
   });
   const pid = uid('p');
@@ -308,7 +308,7 @@ function collect(games) {
       const h = hitter(g, ab.batterId);
       const lastP = ab.pitches[ab.pitches.length - 1];
       const rec = {
-        ab, g, hkey: hkey(g, ab.batterId), hname: h.name, num: h.num, bats: h.bats || 'R', opp: g.opponent,
+        ab, g, hkey: hkey(g, ab.batterId), hname: h.name, num: h.num, bats: h.bats || 'R', pos: h.pos || '', opp: g.opponent,
         pname: lastP ? (pn[lastP.pid] || '?') : ''
       };
       abs.push(rec);
@@ -402,8 +402,9 @@ function pitcherSummary(precs) {
 function groupHitters(recs) {
   const m = new Map();
   for (const r of recs) {
-    if (!m.has(r.hkey)) m.set(r.hkey, { hkey: r.hkey, name: r.hname, num: r.num, bats: r.bats, opp: r.opp, recs: [], slot: 99 });
+    if (!m.has(r.hkey)) m.set(r.hkey, { hkey: r.hkey, name: r.hname, num: r.num, bats: r.bats, pos: '', opp: r.opp, recs: [], slot: 99 });
     const e = m.get(r.hkey);
+    if (r.pos) e.pos = r.pos;
     e.recs.push(r);
     const s = r.g.order.indexOf(r.ab.batterId);
     if (s >= 0) e.slot = Math.min(e.slot, s + 1);
@@ -449,4 +450,135 @@ function scoutPlan(recs, precs) {
   if (S.pa && S.pa < 3) tips.push({ kind: 'muted', text: `Small sample — only ${S.pa} plate appearance${S.pa > 1 ? 's' : ''}.` });
   if (!tips.length) tips.push({ kind: 'muted', text: 'No clear pattern yet.' });
   return { S, T, tips };
+}
+
+/* ---------------- lineup card reader ----------------
+   Turns text read off a lineup card (iPad Live Text / Scan Text, or typed/pasted) into rows of
+   { name, num, pos, bats }. Handles one-hitter-per-line text and text read column by column. */
+const POSITIONS = ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF', 'DH', 'EH', 'DP', 'FLEX', 'UT', 'IF', 'OF'];
+const POS_FIX = { IB: '1B', LB: '1B', '1ST': '1B', '2ND': '2B', '3RD': '3B', ZB: '2B', '55': 'SS', '5S': 'SS', S5: 'SS', CENTER: 'CF', LEFT: 'LF', RIGHT: 'RF', PITCHER: 'P', CATCHER: 'C', SHORT: 'SS', FIRST: '1B', SECOND: '2B', THIRD: '3B' };
+const POS_NUM = { 1: 'P', 2: 'C', 3: '1B', 4: '2B', 5: '3B', 6: 'SS', 7: 'LF', 8: 'CF', 9: 'RF' };
+function asPos(tok) {
+  const t = String(tok).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (POSITIONS.includes(t)) return t;
+  const f = POS_FIX[t];
+  return f && POSITIONS.includes(f) ? f : null;
+}
+const LINEUP_STOP = /^(subs?|substitutes?|reserves?|bench|available|extras?|pitchers?\b.*available|coach(es)?)\b/i;
+const LINEUP_HEADER = /^(line\s*-?up|batting\s+order|starters?|order|no\.?|#|name|player|pos(ition)?|bats?|team|date|home|visitors?|vs\.?|opponent|jersey|starting)$/i;
+function titleCase(s) {
+  return s.toLowerCase().replace(/(^|[\s'\-])([a-z])/g, (m, a, b) => a + b.toUpperCase()).replace(/\bMc([a-z])/g, (m, c) => 'Mc' + c.toUpperCase());
+}
+function parseLineupLine(raw) {
+  let s = String(raw).replace(/[|_•·*~"“”]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const r = { nums: [], name: '', pos: null, bats: null };
+  if (!s) return r;
+  // bats in brackets: (L) [R] (S) (B)
+  s = s.replace(/[(\[]\s*([LRSB])\s*[)\]]/i, (m, b) => { r.bats = b.toUpperCase() === 'B' ? 'S' : b.toUpperCase(); return ' '; });
+  const toks = s.split(' ');
+  if (toks.length === 1 && asPos(toks[0])) { r.pos = asPos(toks[0]); return r; }   // a lone position (column-by-column text)
+  const words = [];
+  for (let i = 0; i < toks.length; i++) {
+    let t = toks[i];
+    const bare = t.replace(/^[#№]/, '').replace(/[.,:;)\-]+$/, '');
+    if (/^#?\d{1,2}[.):\-]?$/.test(t) || /^[#№]\d{1,3}$/.test(t)) { r.nums.push({ v: bare, hash: /^[#№]/.test(t) }); continue; }
+    const pos = asPos(t);
+    if (pos && (words.length || i > 0) && !(pos === 'C' && /\.$/.test(t))) {
+      // a position after the name (or a lone column token); skip things like "C." (an initial)
+      if (!r.pos) { r.pos = pos; continue; }
+    }
+    if (/^[LRSB]$/i.test(t) && words.length && i === toks.length - 1) { r.bats = t.toUpperCase() === 'B' ? 'S' : t.toUpperCase(); continue; }
+    words.push(t);
+  }
+  let name = words.join(' ').replace(/^[^A-Za-z]+|[^A-Za-z.')]+$/g, '').trim();
+  const comma = name.match(/^([A-Za-z'\-]+(?:\s+(?:Jr|Sr|II|III)\.?)?),\s*(.+)$/);
+  if (comma) name = `${comma[2]} ${comma[1]}`.trim();
+  if (name && name === name.toUpperCase()) name = titleCase(name);
+  if (/[A-Za-z]{2}/.test(name)) r.name = name.replace(/\s+/g, ' ');
+  return r;
+}
+function editDist(a, b) {
+  const m = a.length, n = b.length;
+  if (!m || !n) return m || n;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+// Find the hitter from earlier games this row most likely is (fixes OCR typos, fills # and bats).
+function matchKnownHitter(row, roster) {
+  const n = norm(row.name).replace(/[^a-z ]/g, '');
+  if (!n) return null;
+  const parts = n.split(' ');
+  const last = parts[parts.length - 1], first = parts.length > 1 ? parts[0] : '';
+  let best = null, bestScore = 0;
+  for (const k of roster) {
+    const kn = norm(k.name).replace(/[^a-z ]/g, '');
+    const kp = kn.split(' ');
+    const kl = kp[kp.length - 1], kf = kp.length > 1 ? kp[0] : '';
+    let score = 0;
+    if (kn === n) score = 100;
+    else {
+      const d = editDist(n, kn);
+      if (d <= Math.max(1, Math.floor(kn.length * 0.2))) score = 80 - d * 5;
+      const ld = editDist(last, kl);
+      if (ld <= (kl.length > 5 ? 1 : 0) && (!first || !kf || first[0] === kf[0])) score = Math.max(score, 70 - ld * 10 + (first && kf && editDist(first, kf) <= 1 ? 10 : 0));
+    }
+    if (score && row.num && k.num && String(row.num) === String(k.num)) score += 15;
+    else if (score && row.num && k.num) score -= 25;
+    if (score > bestScore) { bestScore = score; best = k; }
+  }
+  return bestScore >= 50 ? best : null;
+}
+function parseLineupText(text, roster) {
+  const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const parsed = [];
+  for (const l of lines) {
+    if (LINEUP_STOP.test(l)) break;
+    if (LINEUP_HEADER.test(l.replace(/[:.]$/, ''))) continue;
+    if (/\b(line\s*-?\s*up|roster|batting order|lineup card)\b/i.test(l)) continue;   // card titles
+    if (/^(name|player)\b.*\b(pos|position|no|#)\b/i.test(l)) continue;   // a header row like "No Name Pos"
+    parsed.push(parseLineupLine(l));
+  }
+  let rows = parsed.filter(p => p.name);
+  if (!rows.length) return [];
+  // Drop title lines above the first real row (no number and no position) when the card has them.
+  if (rows.filter(r => r.nums.length || r.pos).length >= rows.length * 0.6) {
+    const first = rows.findIndex(r => r.nums.length || r.pos);
+    if (first > 0) rows = rows.slice(first);
+  }
+  // Column-by-column text (Live Text often reads a table one column at a time):
+  // positions, numbers and bats on lines of their own are matched to the names in order.
+  const lonePos = parsed.filter(p => !p.name && p.pos && !p.nums.length).map(p => p.pos);
+  if (rows.filter(r => r.pos).length < rows.length / 2 && lonePos.length >= rows.length * 0.6) rows.forEach((r, i) => { if (!r.pos && lonePos[i]) r.pos = lonePos[i]; });
+  const loneNums = parsed.filter(p => !p.name && !p.pos && p.nums.length === 1).map(p => p.nums[0].v);
+  if (rows.filter(r => r.nums.length).length < rows.length / 2 && loneNums.length >= rows.length * 0.6) {
+    let list = loneNums;
+    // if the batting order 1..n is in there too, drop it
+    const seqAt = list.findIndex((v, i) => list.slice(i, i + rows.length).every((x, j) => Number(x) === j + 1));
+    if (seqAt >= 0) list = list.slice(0, seqAt).concat(list.slice(seqAt + rows.length));
+    rows.forEach((r, i) => { if (!r.nums.length && list[i] != null) r.nums = [{ v: list[i], hash: false }]; });
+  }
+  // Jersey vs batting order: if most rows start with their slot number (1, 2, 3…), that column is
+  // the batting order and is dropped; the next number on the row (or a #number) is the jersey.
+  const orderCol = rows.length >= 3 && rows.filter((r, i) => r.nums.length && !r.nums[0].hash && Number(r.nums[0].v) === i + 1).length >= rows.length * 0.7;
+  let out = rows.map((r, i) => {
+    let nums = r.nums;
+    if ((orderCol || nums.length >= 2) && nums.length && !nums[0].hash && Number(nums[0].v) === i + 1) nums = nums.slice(1);
+    const hashed = nums.find(x => x.hash);
+    return { name: r.name, num: (hashed || nums[0] || { v: '' }).v, pos: r.pos || '', bats: r.bats || '' };
+  });
+  // Lineup cards sometimes write the position as a number (6 = SS) in the last column — leave those alone.
+  const known = (roster || []).filter(k => !isPlaceholder(k.name));
+  const used = new Set();
+  out = out.map(r => {
+    const k = matchKnownHitter(r, known.filter(x => !used.has(x)));
+    if (!k) return Object.assign(r, { matched: false, bats: r.bats || 'R' });
+    used.add(k);
+    return { name: k.name, num: r.num || k.num || '', pos: r.pos || k.pos || '', bats: r.bats || k.bats || 'R', matched: true, read: r.name };
+  });
+  return out.slice(0, 12);
 }
