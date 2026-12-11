@@ -2,7 +2,7 @@
    Loaded first; the other scripts share these top-level names. */
 'use strict';
 
-const VERSION = '2.3.0';
+const VERSION = '2.3.1';
 const K = {
   settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes',
   game: id => 'ds2.game.' + id
@@ -119,7 +119,9 @@ const settings = Object.assign(
 function saveSettings() { lsSet(K.settings, settings); }
 
 let notes = lsGet(K.notes, {});
-function saveNotes() { lsSet(K.notes, notes); }
+// When each note was last edited, so a restore keeps whichever copy is newer.
+let notesT = lsGet('ds2.notesT', {});
+function saveNotes() { lsSet(K.notes, notes); lsSet('ds2.notesT', notesT); }
 function hitterNoteKey(opp, name) { return norm(opp) + '|' + norm(name); }
 function teamNoteKey(opp) { return norm(opp) + '|__team__'; }
 
@@ -456,7 +458,9 @@ function scoutPlan(recs, precs) {
    Turns text read off a lineup card (iPad Live Text / Scan Text, or typed/pasted) into rows of
    { name, num, pos, bats }. Handles one-hitter-per-line text and text read column by column. */
 const POSITIONS = ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF', 'DH', 'EH', 'DP', 'FLEX', 'UT', 'IF', 'OF'];
-const POS_FIX = { IB: '1B', LB: '1B', '1ST': '1B', '2ND': '2B', '3RD': '3B', ZB: '2B', '55': 'SS', '5S': 'SS', S5: 'SS', CENTER: 'CF', LEFT: 'LF', RIGHT: 'RF', PITCHER: 'P', CATCHER: 'C', SHORT: 'SS', FIRST: '1B', SECOND: '2B', THIRD: '3B' };
+// Common misreads of position abbreviations (words like "Center" are left alone: they can be surnames).
+const POS_FIX = { IB: '1B', LB: '1B', '1ST': '1B', '2ND': '2B', '3RD': '3B', ZB: '2B', '5S': 'SS', S5: 'SS' };
+// Scorebook position numbers (6 = shortstop), used when a card writes the position as a number.
 const POS_NUM = { 1: 'P', 2: 'C', 3: '1B', 4: '2B', 5: '3B', 6: 'SS', 7: 'LF', 8: 'CF', 9: 'RF' };
 function asPos(tok) {
   const t = String(tok).toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -475,22 +479,37 @@ function parseLineupLine(raw) {
   if (!s) return r;
   // bats in brackets: (L) [R] (S) (B)
   s = s.replace(/[(\[]\s*([LRSB])\s*[)\]]/i, (m, b) => { r.bats = b.toUpperCase() === 'B' ? 'S' : b.toUpperCase(); return ' '; });
-  const toks = s.split(' ');
+  const toks = s.split(' ').filter(Boolean);
   if (toks.length === 1 && asPos(toks[0])) { r.pos = asPos(toks[0]); return r; }   // a lone position (column-by-column text)
-  const words = [];
-  for (let i = 0; i < toks.length; i++) {
-    let t = toks[i];
-    const bare = t.replace(/^[#№]/, '').replace(/[.,:;)\-]+$/, '');
-    if (/^#?\d{1,2}[.):\-]?$/.test(t) || /^[#№]\d{1,3}$/.test(t)) { r.nums.push({ v: bare, hash: /^[#№]/.test(t) }); continue; }
-    const pos = asPos(t);
-    if (pos && (words.length || i > 0) && !(pos === 'C' && /\.$/.test(t))) {
-      // a position after the name (or a lone column token); skip things like "C." (an initial)
-      if (!r.pos) { r.pos = pos; continue; }
-    }
-    if (/^[LRSB]$/i.test(t) && words.length && i === toks.length - 1) { r.bats = t.toUpperCase() === 'B' ? 'S' : t.toUpperCase(); continue; }
-    words.push(t);
+  // Classify: numbers, multi-letter positions (SS, CF, 1B…) anywhere, everything else is a name word for now.
+  const items = toks.map(t => {
+    if (/^#?\d{1,2}[.):\-]?$/.test(t) || /^[#№]\d{1,3}$/.test(t)) return { k: 'num', v: t.replace(/^[#№]/, '').replace(/[.,:;)\-]+$/, ''), hash: /^[#№]/.test(t) };
+    const p = asPos(t);
+    if (p && p.length > 1) return { k: 'pos', v: p };
+    return { k: 'word', v: t };
+  });
+  // Single letters at the end of the name are the position (P, C) or bats (L, R, S, B), but only
+  // when nothing but numbers/positions follows; "J C Smith" keeps C as an initial.
+  for (let pass = 0; pass < 2; pass++) {
+    let last = -1;
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].k === 'word') { last = i; break; }
+    if (last < 1 || items.slice(0, last).every(x => x.k !== 'word')) break;   // keep at least one name word
+    const t = items[last].v.toUpperCase();
+    let prevW = last - 1; while (prevW >= 0 && items[prevW].k !== 'word') prevW--;
+    if (prevW >= 0 && /,$/.test(items[prevW].v)) break;   // "Ortega, L": L is a first initial
+    if (!r.bats && /^[LRSB]$/.test(t)) { r.bats = t === 'B' ? 'S' : t; items[last].k = 'used'; continue; }
+    if (/^[PC]$/.test(t)) { items[last] = { k: 'pos', v: t }; continue; }
+    break;
   }
-  let name = words.join(' ').replace(/^[^A-Za-z]+|[^A-Za-z.')]+$/g, '').trim();
+  const firstW = items.findIndex(x => x.k === 'word');
+  let lastW = -1;
+  items.forEach((x, i) => { if (x.k === 'word') lastW = i; });
+  for (let i = 0; i < items.length; i++) {
+    const x = items[i];
+    if (x.k === 'num') r.nums.push({ v: x.v, hash: x.hash, after: firstW >= 0 && i > lastW });
+    else if (x.k === 'pos' && !r.pos) r.pos = x.v;
+  }
+  let name = items.filter(x => x.k === 'word').map(x => x.v).join(' ').replace(/^[^A-Za-z]+|[^A-Za-z.')]+$/g, '').trim();
   const comma = name.match(/^([A-Za-z'\-]+(?:\s+(?:Jr|Sr|II|III)\.?)?),\s*(.+)$/);
   if (comma) name = `${comma[2]} ${comma[1]}`.trim();
   if (name && name === name.toUpperCase()) name = titleCase(name);
@@ -567,11 +586,14 @@ function parseLineupText(text, roster) {
   const orderCol = rows.length >= 3 && rows.filter((r, i) => r.nums.length && !r.nums[0].hash && Number(r.nums[0].v) === i + 1).length >= rows.length * 0.7;
   let out = rows.map((r, i) => {
     let nums = r.nums;
-    if ((orderCol || nums.length >= 2) && nums.length && !nums[0].hash && Number(nums[0].v) === i + 1) nums = nums.slice(1);
-    const hashed = nums.find(x => x.hash);
-    return { name: r.name, num: (hashed || nums[0] || { v: '' }).v, pos: r.pos || '', bats: r.bats || '' };
+    if ((orderCol || nums.length >= 2) && nums.length && !nums[0].hash && !nums[0].after && Number(nums[0].v) === i + 1) nums = nums.slice(1);
+    const before = nums.filter(x => !x.after), after = nums.filter(x => x.after);
+    const jersey = nums.find(x => x.hash) || before[before.length - 1] || after[0];
+    let pos = r.pos || '';
+    // "12 Brooks 6": jersey before the name, a 1-9 after it = scorebook position number
+    if (!pos && jersey && jersey !== after[0] && after.length && POS_NUM[Number(after[0].v)]) pos = POS_NUM[Number(after[0].v)];
+    return { name: r.name, num: jersey ? jersey.v : '', pos, bats: r.bats || '' };
   });
-  // Lineup cards sometimes write the position as a number (6 = SS) in the last column — leave those alone.
   const known = (roster || []).filter(k => !isPlaceholder(k.name));
   const used = new Set();
   out = out.map(r => {

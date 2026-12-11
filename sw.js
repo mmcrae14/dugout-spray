@@ -2,7 +2,7 @@
    Updates are all-or-nothing: bumping CACHE makes the iPad download every file fresh into a new
    cache, and the next launch switches over at once. Files are never mixed across versions.
    Keep CACHE in step with VERSION in core.js. */
-const CACHE = 'dugout-spray-v2.3.0';
+const CACHE = 'dugout-spray-v2.3.1';
 const ASSETS = ['./', './index.html', './app.css', './core.js', './xlsx.js', './views.js', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

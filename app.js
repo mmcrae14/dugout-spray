@@ -365,9 +365,9 @@ function renderGames() {
   const rows = sorted.map(s => `<div class="gameRow ${game && game.id === s.id ? 'cur' : ''}">
       <div class="info">
         <div class="o ell">vs ${esc(s.opponent)}</div>
-        <div class="muted small">${esc(fmtDate(s.date))} · ${s.abs} at-bats · ${s.pitches} pitches${s.endedAt ? ' · final' : ''}</div>
+        <div class="muted small">${esc(fmtDate(s.date))} · ${s.abs} at-bats · ${s.pitches} pitches${s.endedAt ? ' · final' : ''}${loadGame(s.id) ? '' : ' · <span class="backupDot">damaged, can\'t open — restore it from a backup</span>'}</div>
       </div>
-      ${game && game.id === s.id ? '' : `<button class="btn sm" data-a="openGame" data-id="${s.id}">Open</button>`}
+      ${game && game.id === s.id || !loadGame(s.id) ? '' : `<button class="btn sm" data-a="openGame" data-id="${s.id}">Open</button>`}
       <button class="btn sm danger" data-a="deleteGame" data-id="${s.id}">Delete</button>
     </div>`).join('');
   const standalone = window.navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
@@ -477,7 +477,7 @@ async function shareFile(blob, name, type) {
 function slugify(s) { return norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
 
 async function backup() {
-  const data = { app: 'dugout-spray', v: 2, exportedAt: new Date().toISOString(), settings: { codes: settings.codes }, notes, games: allGames() };
+  const data = { app: 'dugout-spray', v: 2, exportedAt: new Date().toISOString(), settings: { codes: settings.codes }, notes, notesT, games: allGames() };
   const d = new Date();
   const name = `dugout-spray-backup-${todayISO()}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.json`;
   const res = await shareFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), name, 'application/json');
@@ -508,9 +508,16 @@ function restoreFromFile(file) {
       else if ((g.updatedAt || 0) > (mine.updatedAt || 0)) { cache.delete(g.id); saveRaw(g); updated++; if (game && game.id === g.id) setGame(g); }
     }
     if (data.notes && typeof data.notes === 'object') {
-      for (const [k, v] of Object.entries(data.notes)) if (v && !notes[k]) notes[k] = v;
+      const bt = (data.notesT && typeof data.notesT === 'object') ? data.notesT : {};
+      for (const [k, v] of Object.entries(data.notes)) {
+        if (typeof v !== 'string' || !v) continue;
+        if (!notes[k] || (bt[k] || 0) > (notesT[k] || 0)) { notes[k] = v; notesT[k] = bt[k] || 0; }
+      }
       saveNotes();
     }
+    // Pitch buttons: take the backup's list if this iPad still has the default one.
+    const bc = data.settings && Array.isArray(data.settings.codes) ? data.settings.codes.filter(c => typeof c === 'string' && c && c !== UNKNOWN) : [];
+    if (bc.length && settings.codes.join() === DEFAULT_CODES.join() && bc.join() !== settings.codes.join()) { settings.codes = bc; saveSettings(); }
     if (!game && index.length) setGame(loadGame(latestGameId()));
     toast(`Restore done: ${added} added, ${updated} updated${skipped ? `, ${skipped} damaged game${skipped > 1 ? 's' : ''} skipped` : ''}`);
     render();
@@ -563,9 +570,10 @@ async function saveReport() {
 }
 
 /* ---------------- modals ---------------- */
-function openModal(html) {
+function openModal(html, sticky) {
+  // sticky: a stray tap outside the window does nothing (used where typing would be lost)
   const m = $('#modal');
-  m.innerHTML = `<div class="backdrop-hit" data-a="closeModal" style="position:absolute;inset:0"></div>${html}`;
+  m.innerHTML = `<div class="backdrop-hit" data-a="${sticky ? 'noop' : 'closeModal'}" style="position:absolute;inset:0"></div>${html}`;
   m.hidden = false;
   const panel = m.querySelector('.panel');
   if (panel) { panel.style.position = 'relative'; panel.dataset.a = 'noop'; }
@@ -637,7 +645,7 @@ function renderSetup() {
       ${st.mode === 'edit' ? '<p class="muted small">Fix a typo by editing the name. For a substitution tap <b>Sub</b> so the new player gets their own at-bats.</p>' : ''}
     </div>
     <div class="pf"><button class="btn ghost" data-a="closeModal">Cancel</button><button class="btn primary" data-a="saveSetup">${st.mode === 'edit' ? 'Save' : 'Start game'}</button></div>
-  </div>`);
+  </div>`, true);
 }
 // Everyone we've charted on this team, newest game first (used to fix names read off a card).
 function knownRoster(opp) {
@@ -669,7 +677,7 @@ function renderScan() {
       <p class="muted small" style="margin:0">${roster.length ? `Names are matched to the <b>${roster.length} hitters</b> already charted vs ${esc(st.opponent)}, so spelling, numbers and bats stay consistent.` : st.opponent.trim() ? `No earlier games vs ${esc(st.opponent)}, so names are used as read.` : 'Tip: enter the opponent first so names can be matched to earlier games.'}</p>
     </div>
     <div class="pf"><button class="btn ghost" data-a="scanBack">Back</button><button class="btn primary" data-a="readLineup">Read lineup</button></div>
-  </div>`);
+  </div>`, true);
 }
 function readLineup() {
   const st = ui.setup;
@@ -677,12 +685,15 @@ function readLineup() {
   st.scanText = text;
   const rows = parseLineupText(text, st.opponent.trim() ? knownRoster(st.opponent) : []);
   if (!rows.length) { toast('No names found — try scanning again, or type one hitter per line'); return; }
-  // Editing a game: keep each slot's hitter (so their at-bats stay) and update the details.
-  st.rows = rows.map((r, i) => ({
-    hid: st.mode === 'edit' && st.rows[i] ? st.rows[i].hid : null,
-    name: r.name, num: r.num || '', pos: r.pos || '', bats: r.bats || 'R',
-    scan: r.matched ? 'match' : 'new', read: r.read || ''
-  }));
+  // Editing a game: a hitter already in this game keeps their id (and at-bats) wherever they now bat.
+  // Matching is by name, never by slot, so a reordered card can't hand one player's at-bats to another.
+  const mine = st.mode === 'edit' && game ? Object.values(game.hitters).filter(h => !isPlaceholder(h.name)) : [];
+  const taken = new Set();
+  st.rows = rows.map(r => {
+    const h = mine.find(x => !taken.has(x.id) && norm(x.name) === norm(r.name));
+    if (h) taken.add(h.id);
+    return { hid: h ? h.id : null, name: r.name, num: r.num || '', pos: r.pos || '', bats: r.bats || 'R', scan: r.matched ? 'match' : 'new', read: r.read || '' };
+  });
   const m = rows.filter(r => r.matched).length;
   st.scanNote = `Read <b>${rows.length} hitters</b> from the card.` +
     (m ? ` <span class="okText">${m} matched earlier games</span> (green numbers).` : '') +
@@ -983,6 +994,7 @@ document.addEventListener('input', e => {
   if (t.dataset && t.dataset.note) {
     const k = t.dataset.note;
     if (t.value.trim()) notes[k] = t.value; else delete notes[k];
+    notesT[k] = Date.now();
     clearTimeout(noteTimer);
     noteTimer = setTimeout(saveNotes, 300);
     return;
