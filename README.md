@@ -12,20 +12,18 @@ The first time you open it from the icon, keep it open **with internet** until i
 
 ## The four tabs
 - **Chart**: log every pitch. Tap the **pitch** and the **result** in either order. The count updates on its own and the at-bat ends on ball four, strike three, HBP or a ball in play. For a ball in play: tap the field where it went → GB/LD/FB/PU/Bunt → result.
-  - **Spray / Scout** above the field: Scout shows what we've thrown this hitter in every game vs this team, what got them out, what they've hit, and suggestions.
+  - **Spray / Hitter / Pitcher / Team** above the field: **Hitter** = how to get this hitter out (every game vs this team, first pitch, two strikes, each pitch, every at-bat). **Pitcher** = our pitcher's line, what we throw in each count (current count marked) and which pitches are working (Today / vs this team / Season). **Team** = who is hurting us, their lineup, team spray (Today / All games).
   - **Undo** reverses the last tap. Tap an at-bat card to see its pitches or delete it. **More…** covers an inning ending mid at-bat, catcher's interference, pitcher change and subs.
-- **Ask**: plain-English questions ("How do we get this hitter out?", "What do we throw at 1-2?", "Who is hurting us?"). Type in the search box to find one. Pick the hitter, our pitcher, and Today / All vs this team / Season.
 - **Teams**: our pitchers and every opponent with their hitters. Search by name. Each page has **Print / PDF** and **Save as file**; a team report has one scouting page per hitter. If Print does nothing in the Home Screen app, use Save as file → Drive, then open it in Drive or Files and print from there.
 - **Team rosters** (Games → Team rosters, or **⬇ MaxPreps** in New game): set up the **Copy roster** Safari bookmark once (the steps are in the app; the code is in `roster-bookmark.src.js`). Then at home: open the team's **Roster** page on maxpreps.com, tap the bookmark → **Copy roster**, open the app → **📋 Paste roster** → **Save**. The bookmark only reads the page you're on and copies it; nothing is sent anywhere. Copying the page by hand and pasting also works. A typed list works too, one player per line (`12 John Smith SS`). Mark our own roster as **our team** so our pitchers are one-tap choices. Rosters go into backups.
-- **New game = lineup board**: batting order on the left, the opponent's roster on the right. Tap a spot, then tap a player (or drag a player onto a spot; drag ≡ to reorder). Tap **Pos** to pick the position (it jumps to the next player who needs one). Tap **R/L/S** to change how he bats. **Last lineup** copies the last game vs that team. **Add a player** types a name that isn't on the roster yet. Mid-game subs: Edit lineup → tap the spot → tap the new player (the sub gets his own at-bats and takes over the count).
-- **Paste card** (optional, in New game): photo of a lineup card → Live Text → Copy All → paste. Names are matched to the roster, so numbers come from the roster. All on the iPad, no internet needed.
+- **New game = lineup board**: batting order on the left, the opponent's roster on the right. Tap a spot, then tap a player (or drag a player onto a spot; drag ≡ to reorder). Tap **Pos** to pick the position (it jumps to the next player who needs one). Tap **R/L/S** to change how he bats. **Last lineup** copies the last game vs that team. **Add a player** types a name that isn't on the roster yet. Mid-game subs: **More… → Substitution** → tap the spot → tap the new player (the sub gets his own at-bats and takes over the count).
 - **Games**: new game, lineup and subs, backup, restore, spreadsheet export, pitch buttons, sunlight mode.
 
 ## Keeping data safe (Google Drive)
 - Every tap is saved on the iPad immediately.
 - Install the **Google Drive** app on the iPad once.
-- **Games → Back up all games**, then pick **Drive** in the share sheet (or **Save to Files → Google Drive**). A dot on **Back up** in the top bar means there are changes since the last backup.
-- **Mark game final** opens the share sheet for a backup right away.
+- **Games → Back up now**, then pick **Drive** in the share sheet (or **Save to Files → Google Drive**). A dot on **Back up** in the top bar means there are changes since the last backup.
+- **Mark final & back up** opens the share sheet for a backup right away. Restore, pitch buttons, sunlight mode, app version/update and the checklist are under **Games → Settings & help**.
 - **Restore from file** → Browse → Google Drive → pick the backup. Restore only adds or updates games; it never deletes. Damaged games in a file are skipped.
 - **Chart each game on one iPad only.** Restore copies whole games: if two iPads both chart the same game, the one saved last wins.
 - Never use the app in a Safari tab on the iPad. Safari keeps separate data and can erase it after 7 days without a visit; the app shows a yellow warning if you do.

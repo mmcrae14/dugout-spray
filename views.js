@@ -1,4 +1,4 @@
-/* Dugout Spray — shared views (field, scout card, tables), the Ask tab, the Teams tab,
+/* Dugout Spray — shared views (field, scout card, tables), the chart's Hitter/Pitcher/Team panels, the Teams tab,
    and the Excel workbook builder. Uses names from core.js; `ui` comes from app.js. */
 'use strict';
 
@@ -80,7 +80,7 @@ function pitcherPitchTable(T) {
     T.map(t => `<tr><td>${esc(t.code)}</td><td>${t.n}</td><td>${pctStr(t.n, total)}</td><td>${pctStr(t.n - t.B - t.HBP, t.n)}</td>
       <td>${pctStr(t.SS, t.SS + t.F + t.X)}</td><td>${t.ipEnd}</td><td class="${t.hits ? 'bad' : ''}">${t.hits}</td><td>${pctStr(t.gb, t.ipEnd)}</td><td>${t.k}</td><td>${t.bb}</td></tr>`));
 }
-function mixRow(label, items, codes, cls) {
+function mixRow(label, items, codes, cls, now) {
   const n = items.length;
   const by = {};
   for (const x of items) by[x.p.code] = (by[x.p.code] || 0) + 1;
@@ -93,14 +93,14 @@ function mixRow(label, items, codes, cls) {
     const bg = k ? `background:rgba(var(--accent-rgb),${(0.08 + (pc / 100) * 0.6).toFixed(2)})` : '';
     return `<td class="cell ${c === top && n ? 'top' : ''}" style="${bg}">${k ? `<b>${pc}%</b><small>${k}</small>` : '<small class="muted">·</small>'}</td>`;
   }).join('');
-  return `<tr class="${cls || ''}"><td>${label}</td>${cells}<td><b>${n}</b></td><td>${n ? pct(strikes, n) + '%' : '—'}</td></tr>`;
+  return `<tr class="${cls || ''} ${now ? 'now' : ''}"><td>${now ? '▶ ' : ''}${label}</td>${cells}<td><b>${n}</b></td><td>${n ? pct(strikes, n) + '%' : '—'}</td></tr>`;
 }
-function mixTable(precs, onlyCounts) {
+function mixTable(precs, onlyCounts, nowCount) {
   if (!precs.length) return '<div class="muted">No pitches for this selection yet.</div>';
   const codes = codeOrder(precs);
   const key = x => `${x.p.b}-${x.p.s}`;
   const counts = onlyCounts || COUNTS;
-  let body = counts.map(c => mixRow(c, precs.filter(x => key(x) === c), codes)).join('');
+  let body = counts.map(c => mixRow(c, precs.filter(x => key(x) === c), codes, '', c === nowCount)).join('');
   if (!onlyCounts) {
     body += COUNT_GROUPS.map(gp => mixRow(gp.label, precs.filter(x => gp.test(x.p.b, x.p.s)), codes, 'grp')).join('');
     body += mixRow('All counts', precs, codes, 'grp');
@@ -139,6 +139,7 @@ function scoutHTML(recs, precs, opts) {
     : '<span class="muted">No completed at-bats yet</span>';
   return `<div class="scout">
     <div class="scoutHead">${head}</div>
+    ${opts.extra || ''}
     <div class="secTitle">How to get this hitter out</div>
     ${tipsHTML(tips)}
     <div class="secTitle">Each pitch vs this hitter</div>
@@ -163,134 +164,66 @@ function hitterRowsTable(groups, opts) {
   return table(['#', 'Hitter', 'PA', 'H-AB', 'AVG', 'XBH', 'K', 'BB', 'GB%', 'Pull%', 'Last'], rows);
 }
 
-/* ---------------- Ask tab ---------------- */
-const QUESTIONS = [
-  { id: 'getout', grp: 'hitter', q: 'How do we get this hitter out?', k: 'plan out approach attack scout beat strategy pitch to' },
-  { id: 'today', grp: 'hitter', q: 'What has this hitter done today?', k: 'today at-bats results this game' },
-  { id: 'history', grp: 'hitter', q: 'Every at-bat we have on this hitter', k: 'history all at-bats sequences past games log' },
-  { id: 'spray', grp: 'hitter', q: 'Where does this hitter hit the ball?', k: 'spray pull oppo shift ground fly location defense positioning' },
-  { id: 'bypitch', grp: 'hitter', q: 'How does this hitter handle each pitch?', k: 'pitch types fastball curve slider change swing miss chase' },
-  { id: 'first', grp: 'hitter', q: 'What does this hitter do on the first pitch?', k: 'first pitch swing take 0-0 aggressive' },
-  { id: 'twostrike', grp: 'hitter', q: 'What gets this hitter with two strikes?', k: 'two strikes 2 strike putaway put away strikeout k' },
-  { id: 'pcount', grp: 'pitcher', q: "What's our pitcher's pitch count and line?", k: 'pitch count strikes line walks innings tired how many' },
-  { id: 'pmix', grp: 'pitcher', q: 'What has our pitcher thrown in each count?', k: 'count mix sequence tendencies predictable' },
-  { id: 'incount', grp: 'pitcher', q: 'What do we throw in a specific count?', k: 'count 0-0 1-0 0-1 2-0 1-1 0-2 3-0 2-1 1-2 3-1 2-2 3-2 full' },
-  { id: 'working', grp: 'pitcher', q: "Which of our pitcher's pitches are working?", k: 'working best strike whiff hits allowed effective' },
-  { id: 'lineup', grp: 'team', q: 'How has their lineup done?', k: 'lineup team hitters box score' },
-  { id: 'hurting', grp: 'team', q: 'Who is hurting us?', k: 'dangerous hits hot best hitters damage' },
-  { id: 'teamspray', grp: 'team', q: 'Team spray chart', k: 'team spray shift defense positioning where' }
-];
-const GRP_LABEL = { hitter: 'About a hitter', pitcher: 'About our pitcher', team: 'About their team' };
-
-function askScopeGames() {
-  const a = ui.ask;
-  if (a.scope === 'game') return [game];
-  if (a.scope === 'opp') return teamGames(game.opponent);
-  return allGames();
+/* ---------------- chart screen: Hitter / Pitcher / Team panels ---------------- */
+function scopeSeg(kind, opts) {
+  const cur = ui.scoutScope[kind];
+  return `<div class="seg scopeSeg">${opts.map(([k, l]) => `<button class="${cur === k ? 'on' : ''}" data-a="scoutScope" data-k="${kind}" data-v="${k}"><span class="ell">${esc(l)}</span></button>`).join('')}</div>`;
 }
-function askScopeLabel() {
-  const a = ui.ask;
-  if (a.scope === 'game') return 'today';
-  if (a.scope === 'opp') return `all games vs ${game.opponent}`;
-  return 'all games';
+// This hitter, every game vs this team: how to get him out, first pitch, two strikes, each pitch, history.
+function hitterScoutHTML(recs, precs) {
+  const first = precs.filter(x => x.i === 0);
+  const sw = first.filter(x => SWING.has(x.p.r)).length;
+  const two = precs.filter(x => x.p.s === 2);
+  const ks = two.filter(x => x.last && x.ab.end && x.ab.end.type === 'K').map(x => x.p.code);
+  const facts = [
+    first.length ? `First pitch: swung at <b>${sw} of ${first.length}</b>` : '',
+    two.length ? `Two strikes: ${ks.length ? `struck out on <b>${esc(tally(ks))}</b>` : 'no strikeouts yet'} <span class="muted">(${two.length} pitches)</span>` : ''
+  ].filter(Boolean);
+  return scoutHTML(recs, precs, { extra: facts.length ? `<div class="scoutFacts">${facts.map(f => `<span>${f}</span>`).join('')}</div>` : '' });
 }
-function renderAsk() {
-  if (!game) return noGameHTML('Open a game to ask questions about it.');
-  const a = ui.ask;
-  if (!a.hid || !game.hitters[a.hid]) a.hid = curBid(game);
-  if (!a.pkey) a.pkey = norm(pitcherName(game, game.pitcherId));
-  const ids = game.order.slice();
-  for (const id of Object.keys(game.hitters)) if (!ids.includes(id) && game.atBats.some(x => x.batterId === id)) ids.push(id);
-  const hOpts = ids.map(id => { const h = hitter(game, id); const s = game.order.indexOf(id); return `<option value="${id}" ${id === a.hid ? 'selected' : ''}>${s >= 0 ? s + 1 + '. ' : 'Former: '}${esc(h.name)}</option>`; }).join('');
-  const pitchers = new Map();
-  for (const g of allGames()) for (const p of g.pitchers) pitchers.set(norm(p.name), p.name);
-  const pOpts = [...pitchers.entries()].map(([k, v]) => `<option value="${esc(k)}" ${k === a.pkey ? 'selected' : ''}>${esc(v)}</option>`).join('');
-  const scopes = [['game', 'Today'], ['opp', `All vs ${game.opponent}`], ['all', 'Season']]
-    .map(([k, l]) => `<button class="${a.scope === k ? 'on' : ''}" data-a="askScope" data-v="${k}">${esc(l)}</button>`).join('');
-  const qList = ['hitter', 'pitcher', 'team'].map(gp => `<div class="qGroup" data-group><div class="secTitle">${GRP_LABEL[gp]}</div>
-      ${QUESTIONS.filter(q => q.grp === gp).map(q => `<button class="btn qbtn ${a.q === q.id ? 'on' : ''}" data-a="askQ" data-v="${q.id}" data-search="${esc((q.q + ' ' + q.k).toLowerCase())}">${esc(q.q)}</button>`).join('')}</div>`).join('');
-  return `<div class="ask">
-    <div class="askBar card">
-      <div class="askSel"><label class="f">Hitter</label><select class="inp" data-change="askHitter">${hOpts}</select></div>
-      <div class="askSel"><label class="f">Our pitcher</label><select class="inp" data-change="askPitcher">${pOpts}</select></div>
-      <div class="askSel"><label class="f">Look at</label><div class="seg">${scopes}</div></div>
-      <button class="btn sm" data-a="askNow" title="Jump to the hitter and pitcher in the game right now">↺ Current batter</button>
-    </div>
-    <aside class="qList" data-keep="qlist">
-      <input class="inp" placeholder="Search questions: first pitch, two strikes, pitch count…" data-filter=".qList" value="" autocomplete="off" />
-      ${qList}
-      <div class="muted small qEmpty" hidden>No question matches. Try fewer words.</div>
-    </aside>
-    <section class="answer" data-keep="answer">${renderAnswer()}</section>
+// Our pitcher right now: line, what he throws in each count (current count marked), which pitches work.
+function pitcherScoutHTML(g) {
+  const sc = ui.scoutScope.pitcher;
+  const name = pitcherName(g, g.pitcherId);
+  const games = sc === 'game' ? [g] : sc === 'opp' ? teamGames(g.opponent) : allGames();
+  const precs = collect(games).pitches.filter(x => x.pkey === norm(name));
+  const P = pitcherSummary(precs);
+  const ab = openAB(g, curBid(g));
+  const [b, s] = ab ? countAfter(ab) : [0, 0];
+  let byInn = '';
+  if (sc === 'game') {
+    const m = new Map();
+    for (const x of precs) m.set(x.ab.inning, (m.get(x.ab.inning) || 0) + 1);
+    byInn = [...m.entries()].sort((x, y) => x[0] - y[0]).map(([i, n]) => `${inningLabel(i)} <b>${n}</b>`).join(' · ');
+  }
+  return `<div class="scout">
+    <div class="scoutTop"><div class="scoutHead"><b>${esc(name)}</b></div>${scopeSeg('pitcher', [['game', 'Today'], ['opp', 'vs ' + g.opponent], ['all', 'Season']])}</div>
+    ${statBoxes([['Pitches', P.n], ['Strike%', pctStr(P.strikes, P.n)], ['1st-pitch K%', pctStr(P.fpS, P.fpN)], ['Batters', P.bf], ['K', P.k], ['BB/HBP', P.bb + P.hbp], ['Hits', P.h], ['Whiff%', pctStr(P.whiffs, P.swings)]])}
+    ${byInn ? `<div class="muted small">Pitches by inning: ${byInn}</div>` : ''}
+    <div class="secTitle">What we throw in each count <span class="muted">(now ${b}-${s})</span></div>
+    ${mixTable(precs, null, `${b}-${s}`)}
+    <div class="secTitle">Which pitches are working</div>
+    ${pitcherPitchTable(byPitch(precs))}
   </div>`;
 }
-function renderAnswer() {
-  const a = ui.ask;
-  const q = QUESTIONS.find(x => x.id === a.q) || QUESTIONS[0];
-  const g = game;
-  const h = hitter(g, a.hid);
-  const scope = askScopeLabel();
-  let title = esc(q.q), body = '';
-  const hData = (sc) => {
-    const games = sc === 'game' ? [g] : teamGames(g.opponent);
-    const key = hkey(g, a.hid);
-    const { abs, pitches } = collect(games);
-    return { recs: abs.filter(r => r.hkey === key), precs: pitches.filter(x => x.hkey === key) };
-  };
-  const hScope = a.scope === 'game' ? 'game' : 'opp';
-  const hScopeLabel = hScope === 'game' ? 'today' : `all games vs ${g.opponent}`;
-  const pData = () => collect(askScopeGames()).pitches.filter(x => x.pkey === a.pkey);
-  const pName = (() => { for (const gg of allGames()) for (const p of gg.pitchers) if (norm(p.name) === a.pkey) return p.name; return '?'; })();
-
-  if (q.grp === 'hitter') {
-    const { recs, precs } = q.id === 'today' ? hData('game') : hData(hScope);
-    title = `${esc(q.q.replace('this hitter', h.name))} <span class="muted">· ${q.id === 'today' ? 'today' : hScopeLabel}</span>`;
-    if (q.id === 'getout') body = scoutHTML(recs, precs);
-    else if (q.id === 'today') body = `<div class="scoutHead">${esc(lineFor(recs.map(r => r.ab)))}</div>${abTable(recs)}`;
-    else if (q.id === 'history') body = abTable(recs, { date: true });
-    else if (q.id === 'spray') body = hitterSummaryBoxes(hitterSummary(recs), h.bats) + sprayBlock(recs);
-    else if (q.id === 'bypitch') body = hitterPitchTable(byPitch(precs));
-    else if (q.id === 'first') {
-      const first = precs.filter(x => x.i === 0);
-      const sw = first.filter(x => SWING.has(x.p.r)).length;
-      body = `<div class="scoutHead">Swung at <b>${sw} of ${first.length}</b> first pitches (${pctStr(sw, first.length)}).</div>
-        ${table(['Pitch', 'Result', 'Date', 'Inn'], first.slice().reverse().map(x => `<tr><td class="tl">${esc(x.p.code)}</td><td class="tl">${PR_LABEL[x.p.r]}${x.last && x.ab.end ? ' → ' + esc(endLabel(x.ab)) : ''}</td><td class="tl">${esc(fmtDate(x.g.date))}</td><td>${inningLabel(x.ab.inning)}</td></tr>`))}`;
-    } else if (q.id === 'twostrike') {
-      const two = precs.filter(x => x.p.s === 2);
-      const ks = two.filter(x => x.last && x.ab.end && x.ab.end.type === 'K').map(x => x.p.code);
-      body = `<div class="scoutHead">${two.length} two-strike pitches seen. ${ks.length ? `Strikeouts on: <b>${esc(tally(ks))}</b>` : 'No strikeouts yet.'}</div>${hitterPitchTable(byPitch(two))}`;
-    }
-  } else if (q.grp === 'pitcher') {
-    const precs = pData();
-    title = `${esc(q.q.replace("our pitcher's", pName + "'s").replace('our pitcher', pName))} <span class="muted">· ${scope}</span>`;
-    if (q.id === 'pcount') {
-      const P = pitcherSummary(precs);
-      const byInn = new Map();
-      for (const x of precs) { const k = x.g.id + '|' + x.ab.inning; byInn.set(k, (byInn.get(k) || 0) + 1); }
-      body = statBoxes([['Pitches', P.n], ['Strike%', pctStr(P.strikes, P.n)], ['1st-pitch K%', pctStr(P.fpS, P.fpN)], ['IP (outs)', P.ip], ['Batters', P.bf], ['K', P.k], ['BB', P.bb], ['HBP', P.hbp], ['Hits', P.h], ['Whiff%', pctStr(P.whiffs, P.swings)]]) +
-        (a.scope === 'game' ? `<div class="secTitle" style="margin-top:12px">Pitches by inning</div>${table(['Inning', 'Pitches'], [...byInn.entries()].map(([k, n]) => `<tr><td>${inningLabel(+k.split('|')[1])}</td><td>${n}</td></tr>`))}` : '');
-    } else if (q.id === 'pmix') body = mixTable(precs);
-    else if (q.id === 'working') body = pitcherPitchTable(byPitch(precs));
-    else if (q.id === 'incount') {
-      const chips = COUNTS.map(c => `<button class="${a.count === c ? 'on' : ''}" data-a="askCount" data-v="${c}">${c}</button>`).join('');
-      const inC = precs.filter(x => `${x.p.b}-${x.p.s}` === a.count);
-      title = `What does ${esc(pName)} throw at ${a.count}? <span class="muted">· ${scope}</span>`;
-      body = `<div class="seg wrapSeg" style="margin-bottom:10px">${chips}</div>${mixTable(inC, [a.count])}<div class="secTitle" style="margin-top:12px">What happened on those pitches</div>${pitcherPitchTable(byPitch(inC))}`;
-    }
-  } else {
-    const games = a.scope === 'game' ? [g] : teamGames(g.opponent);
-    const { abs } = collect(games);
-    const sl = a.scope === 'game' ? 'today' : `all games vs ${g.opponent}`;
-    title = `${esc(q.q.replace('their', g.opponent + "'s"))} <span class="muted">· ${sl}</span>`;
-    const groups = groupHitters(abs).sort((x, y) => x.slot - y.slot);
-    if (q.id === 'lineup') body = hitterRowsTable(groups, { link: true });
-    else if (q.id === 'hurting') {
-      const ranked = groups.map(gr => ({ gr, S: hitterSummary(gr.recs) })).filter(x => x.S.h || x.S.con.LD)
-        .sort((x, y) => (y.S.h * 2 + y.S.d2 + y.S.d3 * 2 + y.S.hr * 3 + y.S.con.LD) - (x.S.h * 2 + x.S.d2 + x.S.d3 * 2 + x.S.hr * 3 + x.S.con.LD));
-      body = ranked.length ? hitterRowsTable(ranked.map(x => x.gr), { link: true }) : '<div class="muted">Nobody has hurt us yet.</div>';
-    } else if (q.id === 'teamspray') body = hitterSummaryBoxes(hitterSummary(abs), 'R') + sprayBlock(abs);
-  }
-  return `<div class="card"><h2 class="ansTitle">${title}</h2><div class="ansBody">${body}</div></div>`;
+// Their team: who is hurting us, the lineup's results, team spray.
+function teamScoutHTML(g) {
+  const sc = ui.scoutScope.team;
+  const games = sc === 'game' ? [g] : teamGames(g.opponent);
+  const { abs } = collect(games);
+  const groups = groupHitters(abs).sort((x, y) => x.slot - y.slot);
+  const S = hitterSummary(abs);
+  const hurt = groups.map(gr => ({ gr, S: hitterSummary(gr.recs) })).filter(x => x.S.h || x.S.con.LD)
+    .sort((x, y) => (y.S.h * 2 + y.S.d2 + y.S.d3 * 2 + y.S.hr * 3 + y.S.con.LD) - (x.S.h * 2 + x.S.d2 + x.S.d3 * 2 + x.S.hr * 3 + x.S.con.LD)).slice(0, 3);
+  return `<div class="scout">
+    <div class="scoutTop"><div class="scoutHead"><b>${esc(g.opponent)}</b> ${S.pa ? `<span class="muted">${S.h}-for-${S.ab} · ${S.k} K · ${S.bb + S.hbp} BB/HBP</span>` : ''}</div>${scopeSeg('team', [['game', 'Today'], ['opp', 'All games']])}</div>
+    <div class="secTitle">Who's hurting us</div>
+    ${hurt.length ? tipsHTML(hurt.map(x => ({ kind: 'bad', text: `<b>${esc(x.gr.name)}</b>: ${x.S.h}-for-${x.S.ab}${x.S.d2 + x.S.d3 + x.S.hr ? `, ${x.S.d2 + x.S.d3 + x.S.hr} XBH` : ''}${x.S.con.LD ? `, ${x.S.con.LD} line drive${x.S.con.LD > 1 ? 's' : ''}` : ''}` }))) : '<div class="muted small">Nobody has hurt us yet.</div>'}
+    <div class="secTitle">Their lineup</div>
+    ${groups.length ? hitterRowsTable(groups) : '<div class="muted">No at-bats yet.</div>'}
+    <div class="secTitle">Team spray</div>
+    ${sprayBlock(abs, 'sprayMid')}
+  </div>`;
 }
 
 /* ---------------- Teams tab ---------------- */

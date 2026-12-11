@@ -7,9 +7,9 @@ const ui = {
   tab: 'chart',
   code: null, res: null,   // a pitch is logged once both are picked (either order)
   flow: null,              // ball-in-play flow: { abId, stage: 'field'|'contact', spray, contact }
-  leftView: 'spray',       // chart screen: 'spray' or 'scout'
+  leftView: 'spray',       // chart screen left panel: 'spray' | 'scout' (this hitter) | 'pitcher' | 'team'
   showPast: false,
-  ask: { q: 'getout', hid: null, pkey: null, scope: 'opp', count: '0-0' },
+  scoutScope: { pitcher: 'game', team: 'opp' },
   teams: { sel: null, pscope: 'all', tscope: 'all', hscope: 'all', hand: 'all' },
   exportScope: 'game',
   setup: null
@@ -52,7 +52,6 @@ function setGame(g) {
   undoStack = [];
   ui.code = ui.res = null;
   ui.flow = null;
-  ui.ask.hid = null; ui.ask.pkey = null;
   if (g) { lsSet(K.current, g.id); restoreFlow(); }
 }
 
@@ -131,7 +130,6 @@ function render() {
   main.querySelectorAll('[data-keep]').forEach(el => { keep[el.dataset.keep] = [el.scrollTop, el.scrollLeft]; });
   let html = '';
   if (ui.tab === 'chart') html = renderChart();
-  else if (ui.tab === 'ask') html = renderAsk();
   else if (ui.tab === 'teams') html = renderTeams();
   else html = renderGames();
   main.innerHTML = html;
@@ -142,7 +140,7 @@ function render() {
 }
 
 function renderTop() {
-  const tabs = [['chart', 'Chart'], ['ask', 'Ask'], ['teams', 'Teams'], ['games', 'Games']];
+  const tabs = [['chart', 'Chart'], ['teams', 'Teams'], ['games', 'Games']];
   const tabHTML = `<div class="seg tabs">${tabs.map(([k, l]) => `<button class="${ui.tab === k ? 'on' : ''}" data-a="tab" data-v="${k}">${l}</button>`).join('')}</div>`;
   const upd = updateAvailable ? `<button class="btn sm primary" data-a="updateApp" title="A newer version of the app is available">⬆ Update</button>` : '';
   const backup = upd + (needsBackup()
@@ -220,8 +218,9 @@ function renderChart() {
   const firstTip = plan.tips.find(t => t.kind !== 'muted');
 
   let leftMain;
-  if (ui.leftView === 'scout' && !ui.flow) {
-    leftMain = `<div class="fieldWrap scoutWrap" data-keep="scout">${scoutHTML(hRecs, hPrecs)}</div>`;
+  if (ui.leftView !== 'spray' && !ui.flow) {
+    const body = ui.leftView === 'pitcher' ? pitcherScoutHTML(g) : ui.leftView === 'team' ? teamScoutHTML(g) : hitterScoutHTML(hRecs, hPrecs);
+    leftMain = `<div class="fieldWrap scoutWrap" data-keep="scout-${ui.leftView}">${body}</div>`;
   } else {
     const dots = [];
     if (ui.showPast) pastRecs.forEach(r => { const d = dotFromAB(r.ab, r.g, 0, true); if (d) dots.push(d); });
@@ -253,8 +252,7 @@ function renderChart() {
         ${firstTip ? `<div class="line ell tipline ${firstTip.kind}">${firstTip.text}</div>` : noteText ? `<div class="line ell">📝 ${esc(noteText)}</div>` : ''}
       </div>
       <div class="seg">
-        <button class="${ui.leftView === 'spray' || ui.flow ? 'on' : ''}" data-a="leftView" data-v="spray">Spray</button>
-        <button class="${ui.leftView === 'scout' && !ui.flow ? 'on' : ''}" data-a="leftView" data-v="scout">Scout</button>
+        ${[['spray', 'Spray'], ['scout', 'Hitter'], ['pitcher', 'Pitcher'], ['team', 'Team']].map(([k, l]) => `<button class="${(ui.flow ? 'spray' : ui.leftView) === k ? 'on' : ''}" data-a="leftView" data-v="${k}">${l}</button>`).join('')}
       </div>
       <button class="btn sm" data-a="hitterNotes">Notes${noteText ? ' •' : ''}</button>
       ${ui.leftView === 'spray' || ui.flow ? `<button class="btn sm ${ui.showPast ? 'on' : ''}" data-a="togglePast" ${pastRecs.length ? '' : 'disabled'}>Past (${pastRecs.length})</button>` : ''}
@@ -377,80 +375,74 @@ function renderGames() {
   if (!scopes.some(([k]) => k === ui.exportScope)) ui.exportScope = scopes[0] ? scopes[0][0] : 'all';
   setTimeout(updatePersistStatus, 0);
   return `<div class="page" data-keep="games">
-    <div class="grid2">
-      <div class="card">
-        <h2>Game</h2>
-        <div class="row">
-          <button class="btn primary" data-a="newGame">New game</button>
-          ${game ? `<button class="btn" data-a="editGame">Edit lineup / subs</button>
-          <button class="btn" data-a="endGame">${game.endedAt ? 'Reopen game' : 'Mark game final'}</button>` : ''}
-        </div>
-        ${game ? `<div class="muted small">Open: vs ${esc(game.opponent)}, ${esc(fmtDate(game.date))}</div>` : ''}
+    <div class="card">
+      <h2>Game</h2>
+      <div class="row">
+        <button class="btn primary" data-a="newGame">New game</button>
+        ${game ? `<button class="btn" data-a="editGame">Edit lineup / subs</button>
+        <button class="btn" data-a="endGame">${game.endedAt ? 'Reopen game' : 'Mark final & back up'}</button>` : ''}
       </div>
-      <div class="card">
-        <h2>Back up to Google Drive</h2>
-        <p class="muted small" style="margin:0">Last backup: <b>${esc(fmtWhen(settings.lastBackupAt))}</b>${needsBackup() ? ' · <span class="backupDot">changes since then</span>' : ''}</p>
-        <div class="row">
-          <button class="btn primary" data-a="backup">Back up all games</button>
-          <button class="btn" data-a="restore">Restore from file</button>
-        </div>
-        <p class="muted small" style="margin:0">In the share sheet tap <b>Drive</b> (install the Google Drive app once). If Drive isn't listed, tap <b>Save to Files → Google Drive</b>. To restore, choose the file from Google Drive in the picker. Restoring only adds or updates games; it never deletes.</p>
-      </div>
+      ${game ? `<div class="muted small">Open: vs ${esc(game.opponent)}, ${esc(fmtDate(game.date))}</div>` : ''}
+      <div class="row small"><span class="muted">Last backup: <b>${esc(fmtWhen(settings.lastBackupAt))}</b>${needsBackup() ? ' · <span class="backupDot">changes since then</span>' : ''}</span><button class="btn sm" data-a="backup">Back up now</button></div>
+      <p class="muted small" style="margin:0">Backups go to Google Drive: in the share sheet tap <b>Drive</b> (or <b>Save to Files → Google Drive</b>).</p>
     </div>
     <div class="card">
       <h2>Team rosters</h2>
-      <p class="muted small" style="margin:0">Load each opponent's roster from MaxPreps at home. On game day, New game shows it next to the batting order. Mark one roster as <b>our team</b> for one-tap pitcher choices. Rosters are included in backups.</p>
       <div class="row"><button class="btn primary" data-a="rosterPasteNew">📋 Paste roster</button><button class="btn" data-a="rosterNew">⬇ Load from MaxPreps (how-to)</button></div>
-      ${Object.values(rosters).sort((a, b) => (settings.ourTeam === norm(b.team)) - (settings.ourTeam === norm(a.team)) || a.team.localeCompare(b.team)).map(r => `<div class="gameRow"><div class="info"><div class="o ell">${esc(r.team)}${settings.ourTeam === norm(r.team) ? ' <span class="tag">our team</span>' : ''}</div><div class="muted small">${r.players.length} players · updated ${esc(fmtWhen(r.updatedAt))}</div></div><button class="btn sm" data-a="rosterOpen" data-t="${esc(r.team)}">Edit</button></div>`).join('') || '<div class="muted small">No rosters yet.</div>'}
+      ${Object.values(rosters).sort((a, b) => (settings.ourTeam === norm(b.team)) - (settings.ourTeam === norm(a.team)) || a.team.localeCompare(b.team)).map(r => `<div class="gameRow"><div class="info"><div class="o ell">${esc(r.team)}${settings.ourTeam === norm(r.team) ? ' <span class="tag">our team</span>' : ''}</div><div class="muted small">${r.players.length} players · updated ${esc(fmtWhen(r.updatedAt))}</div></div><button class="btn sm" data-a="rosterOpen" data-t="${esc(r.team)}">Edit</button></div>`).join('') || '<div class="muted small">No rosters yet. Load each opponent from MaxPreps at home; mark your own roster as <b>our team</b> for one-tap pitcher choices.</div>'}
     </div>
     <div class="card">
-      <h2>Export for Google Sheets / Excel</h2>
-      <p class="muted small" style="margin:0">One file with 10 tabs: games, pitchers, pitch mix by count (two layouts), results by pitch, hitters, hitter vs each pitch, every at-bat and every pitch. Opens in Google Sheets with filters on every column.</p>
+      <h2>Saved games (${index.length})</h2>
+      ${rows || '<div class="muted" style="padding:10px 0">No games yet.</div>'}
+    </div>
+    <div class="card">
+      <h2>Reports & spreadsheet</h2>
       <div class="row">
         <select class="inp" style="max-width:380px" data-change="exportScope">${scopes.map(([k, l]) => `<option value="${esc(k)}" ${k === ui.exportScope ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <button class="btn primary" data-a="exportXlsx">Export spreadsheet</button>
-        <button class="btn" data-a="csv">Pitch-by-pitch CSV</button>
       </div>
-      <p class="muted small" style="margin:0">For a printable scouting report or pitcher report, open the team or pitcher in <b>Teams</b> and tap <b>Print / PDF</b>.</p>
+      <p class="muted small" style="margin:0">One file for Google Sheets / Excel: games, pitchers, pitch mix by count, results by pitch, hitters, hitter vs each pitch, every at-bat and every pitch. For a printable scouting or pitcher report, open the team or pitcher in <b>Teams</b>.</p>
     </div>
-    <div class="card">
-      <h2>All saved games (${index.length})</h2>
-      ${rows || '<div class="muted" style="padding:10px 0">No games yet.</div>'}
-    </div>
-    <div class="grid2">
-      <div class="card">
-        <h2>Pitch buttons</h2>
-        <p class="muted small" style="margin:0">Comma-separated, in the order you want them. “?” (unknown) is always added.</p>
-        <input class="inp" id="codesInput" value="${esc(settings.codes.join(', '))}" />
-        <div class="row"><button class="btn" data-a="saveCodes">Save pitch buttons</button><button class="btn ghost" data-a="resetCodes">Reset</button></div>
+    <details class="card settingsBox" ${updateAvailable ? 'open' : ''}>
+      <summary><h2>Settings & help</h2></summary>
+      <div class="grid2">
+        <div class="card">
+          <h2>Pitch buttons</h2>
+          <p class="muted small" style="margin:0">Comma-separated, in the order you want them. “?” (unknown) is always added.</p>
+          <input class="inp" id="codesInput" value="${esc(settings.codes.join(', '))}" />
+          <div class="row"><button class="btn" data-a="saveCodes">Save pitch buttons</button><button class="btn ghost" data-a="resetCodes">Reset</button></div>
+        </div>
+        <div class="card">
+          <h2>Display & device</h2>
+          <div class="row"><button class="btn ${settings.sun ? 'on' : ''}" data-a="toggleSun">☀︎ Sunlight mode ${settings.sun ? 'on' : 'off'}</button></div>
+          <div class="muted small">Running as: <b>${standalone ? 'Home Screen app ✓' : 'Safari tab — add to Home Screen for offline use'}</b><br><span id="offlineStatus"></span><br><span id="persistStatus"></span><br>${storageLineHTML()}<br>Version <b>${VERSION}</b>${updateAvailable ? ` · <span class="backupDot">version ${esc(updateAvailable)} is available</span>` : ''}</div>
+          <div class="row"><button class="btn sm" data-a="checkUpdate">Check for update</button><button class="btn sm ${updateAvailable ? 'primary' : ''}" data-a="updateApp">Update app now</button></div>
+        </div>
+        <div class="card">
+          <h2>Restore from a backup</h2>
+          <p class="muted small" style="margin:0">Pick a backup file from Google Drive. It adds or updates games, rosters and notes; it never deletes anything. Use it to copy everything onto a second iPad.</p>
+          <div class="row"><button class="btn" data-a="restore">Restore from file</button></div>
+        </div>
+        <div class="card">
+          <h2>Game-day checklist</h2>
+          <div class="checklist">
+            <div><b>Before</b><ul>
+              <li>Open the app from the <b>Home Screen icon</b>, not Safari.</li>
+              <li>At home: <b>Copy roster</b> bookmark on MaxPreps → <b>Paste roster</b>.</li>
+              <li><b>New game</b> → opponent → tap each spot, then the player → <b>Pos</b>.</li></ul></div>
+            <div><b>During</b><ul>
+              <li>Tap <b>pitch + result</b> for every pitch. Wrong tap? <b>Undo</b>.</li>
+              <li>Pitching change: tap <b>P:</b> in the top bar. Sub: <b>More… → Substitution</b>.</li>
+              <li>Coach asks something? <b>Hitter</b>, <b>Pitcher</b> or <b>Team</b> above the field.</li></ul></div>
+            <div><b>After</b><ul>
+              <li><b>Mark final & back up</b>, then tap <b>Drive</b> in the share sheet.</li></ul></div>
+            <div><b>Rules</b><ul>
+              <li>Chart each game on <b>one iPad only</b>. Others get it with <b>Restore</b>.</li>
+              <li>Never delete the Home Screen app without a fresh backup.</li></ul></div>
+          </div>
+        </div>
       </div>
-      <div class="card">
-        <h2>Display & device</h2>
-        <div class="row"><button class="btn ${settings.sun ? 'on' : ''}" data-a="toggleSun">☀︎ Sunlight mode ${settings.sun ? 'on' : 'off'}</button></div>
-        <div class="muted small">Running as: <b>${standalone ? 'Home Screen app ✓' : 'Safari tab — add to Home Screen for offline use'}</b><br><span id="offlineStatus"></span><br><span id="persistStatus"></span><br>${storageLineHTML()}<br>Version <b>${VERSION}</b>${updateAvailable ? ` · <span class="backupDot">version ${esc(updateAvailable)} is available</span>` : ''}</div>
-        <div class="row"><button class="btn sm" data-a="checkUpdate">Check for update</button><button class="btn sm ${updateAvailable ? 'primary' : ''}" data-a="updateApp">Update app now</button></div>
-      </div>
-    </div>
-    <div class="card">
-      <h2>Game-day checklist</h2>
-      <div class="grid2 checklist">
-        <div><b>Before</b><ul>
-          <li>Open the app from the <b>Home Screen icon</b>, not Safari.</li>
-          <li>At home: load the opponent's roster from <b>MaxPreps</b> (Games → Team rosters).</li>
-          <li><b>New game</b> → opponent → tap each spot, then the player → tap <b>Pos</b>.</li>
-          <li>Spell names the same every time. That is how a hitter's history follows them.</li></ul></div>
-        <div><b>During</b><ul>
-          <li>Tap <b>pitch + result</b> for every pitch. Wrong tap? <b>Undo</b>.</li>
-          <li>Pitching change: tap <b>P:</b> in the top bar. Sub: More… → Edit lineup → tap the spot, then the new player.</li>
-          <li>Coach asks something? <b>Scout</b> above the field, or the <b>Ask</b> tab.</li></ul></div>
-        <div><b>After</b><ul>
-          <li>Games → <b>Mark game final</b>. The share sheet opens: tap <b>Drive</b>.</li>
-          <li>Check the backup file shows up in Google Drive.</li></ul></div>
-        <div><b>Rules</b><ul>
-          <li>Chart each game on <b>one iPad only</b>. Other devices get it with <b>Restore from file</b>.</li>
-          <li>Never delete the Home Screen app without a fresh backup; that erases its games.</li></ul></div>
-      </div>
-    </div>
+    </details>
     ${installTipHTML()}
   </div>`;
 }
@@ -579,26 +571,6 @@ function restoreFromFile(file) {
   };
   reader.readAsText(file);
 }
-function exportCSV() {
-  const { games, slug } = gamesForExport(ui.exportScope);
-  if (!games.length) { toast('No games in that selection'); return; }
-  const cols = ['date', 'opponent', 'inning', 'pitcher', 'slot', 'hitter', 'pos', 'bats', 'ab_id', 'pitch_no', 'count', 'pitch', 'result', 'ab_result', 'contact', 'spray_x', 'spray_y'];
-  const q = v => { let s = String(v == null ? '' : v); if (/^[=+\-@]/.test(s) && isNaN(Number(s))) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const lines = [cols.join(',')];
-  for (const g of sortGames(games).reverse()) for (const ab of g.atBats) {
-    const h = hitter(g, ab.batterId);
-    ab.pitches.forEach((p, i) => {
-      const last = i === ab.pitches.length - 1;
-      const e = last && ab.end ? ab.end : null;
-      lines.push([g.date, g.opponent, ab.inning, pitcherName(g, p.pid), g.order.indexOf(ab.batterId) + 1 || '', h.name, h.pos || '', h.bats, ab.id, i + 1, `${p.b}-${p.s}`, p.code, PR_LABEL[p.r],
-        e ? endLabel(ab) : '', e ? e.contact || '' : '', e && e.spray ? e.spray.x.toFixed(3) : '', e && e.spray ? e.spray.y.toFixed(3) : ''].map(q).join(','));
-    });
-  }
-  shareFile(new Blob([lines.join('\n')], { type: 'text/csv' }), `dugout-spray-${slugify(slug)}.csv`, 'text/csv');
-}
-
-// The Teams page as a standalone, printable file (light theme, one page per hitter).
-// Save it to Drive or Files; open it there and use Share → Print, or print from a computer.
 async function saveReport() {
   const src = document.querySelector('.tmain');
   if (!src) return;
@@ -724,7 +696,7 @@ function renderSetup() {
     return `<div class="bslot ${i === st.sel ? 'sel' : ''} ${r.name ? '' : 'empty'}" data-slot="${i}">
         <span class="grip" data-drag="slot" data-i="${i}" aria-label="Drag to move">≡</span>
         <span class="bn">${i + 1}</span>
-        <button class="bpl" data-a="selSlot" data-i="${i}">${r.name ? `<b class="bnum">${r.num ? '#' + esc(r.num) : ''}</b><span class="ell">${esc(r.name)}</span>${sub ? '<span class="subTag">SUB</span>' : ''}${r.scan === 'new' ? '<span class="subTag" title="Not on the roster yet">NEW</span>' : ''}` : `<span class="muted">${i === st.sel ? (opp ? 'Tap a player →' : 'Pick the opponent first') : 'Empty'}</span>`}</button>
+        <button class="bpl" data-a="selSlot" data-i="${i}">${r.name ? `<b class="bnum">${r.num ? '#' + esc(r.num) : ''}</b><span class="ell">${esc(r.name)}</span>${sub ? '<span class="subTag">SUB</span>' : ''}` : `<span class="muted">${i === st.sel ? (opp ? 'Tap a player →' : 'Pick the opponent first') : 'Empty'}</span>`}</button>
         <button class="btn sm bpos ${r.pos ? '' : 'need'}" data-a="posPick" data-i="${i}">${esc(r.pos || 'Pos')}</button>
         <button class="btn sm bbat" data-a="batCycle" data-i="${i}" title="Bats (tap to change)">${esc(r.bats || 'R')}</button>
         ${r.name ? `<button class="btn sm ghost bx" data-a="slotClear" data-i="${i}" aria-label="Take out of the lineup">✕</button>` : '<span></span>'}
@@ -751,14 +723,12 @@ function renderSetup() {
       <datalist id="pList">${pitchers.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
       ${st.mode === 'new' && !opp && teams.length ? `<div class="chips"><span class="muted small">Opponent:</span>${teams.map(t => `<button class="btn sm" data-a="pickTeam" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
       ${st.mode === 'new' && pitchers.length ? `<div class="chips"><span class="muted small">Our pitcher:</span>${pitchers.map(n => `<button class="btn sm ${norm(st.pitcher) === norm(n) ? 'on' : ''}" data-a="pickPitcher" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
-      ${st.scanNote ? `<div class="scanNote">${st.scanNote}</div>` : ''}
       <div class="lb">
         <div class="lcol">
           <div class="row" style="justify-content:space-between">
             <div class="secTitle" style="margin:0">Batting order</div>
             <div class="row">
               ${st.mode === 'new' ? `<button class="btn sm" data-a="copyLineup">Last lineup</button>` : ''}
-              <button class="btn sm" data-a="scanLineup">Paste card</button>
               <button class="btn sm" data-a="slotMinus" ${st.rows.length <= 1 ? 'disabled' : ''} aria-label="Remove a spot">−</button>
               <button class="btn sm" data-a="slotPlus" ${st.rows.length >= 12 ? 'disabled' : ''} aria-label="Add a spot">+</button>
             </div>
@@ -823,7 +793,6 @@ function placePlayer(p, i) {
   st.sel = ne >= 0 ? ne : null;
   st.posFor = null;
   st.clearFilter = true;
-  st.scanNote = '';
   renderSetup();
 }
 function moveSlot(from, to) {
@@ -844,48 +813,6 @@ function knownRoster(opp) {
     seen.set(norm(h.name), { name: h.name, num: h.num || '', bats: h.bats || 'R', pos: h.pos || '' });
   }
   return [...seen.values()];
-}
-function renderScan() {
-  const st = ui.setup;
-  st.opponent = teamSpelling(st.opponent);
-  const roster = st.opponent.trim() ? teamPlayers(st.opponent) : [];
-  openModal(`<div class="panel">
-    <div class="ph"><h2>Paste lineup card</h2><button class="btn sm ghost" data-a="scanBack">Back</button></div>
-    <div class="pb">
-      <ol class="scanSteps">
-        <li>Take a photo of the card with the <b>Camera</b> app.</li>
-        <li>Open the photo, tap <b>Live Text</b> (bottom corner), then <b>Copy All</b>.</li>
-        <li>Press and hold in the box below, tap <b>Paste</b>, then <b>Read lineup</b>.</li>
-      </ol>
-      <textarea class="note" id="scanText" style="min-height:220px" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="One hitter per line works too:
-Tyler Brooks
-Luis Ortega
-…">${esc(st.scanText || '')}</textarea>
-      <p class="muted small" style="margin:0">${roster.length ? `Names are matched to the <b>${roster.length} players</b> on the ${esc(st.opponent)} roster, so numbers come from the roster.` : st.opponent.trim() ? `No roster for ${esc(st.opponent)} yet, so names are used as read.` : 'Tip: pick the opponent first so names are matched to their roster.'}</p>
-    </div>
-    <div class="pf"><button class="btn ghost" data-a="scanBack">Back</button><button class="btn primary" data-a="readLineup">Read lineup</button></div>
-  </div>`, true);
-}
-function readLineup() {
-  const st = ui.setup;
-  const text = ($('#scanText') || {}).value || '';
-  st.scanText = text;
-  const roster = st.opponent.trim() ? teamPlayers(st.opponent).map(p => ({ name: p.name, num: p.num || '', bats: p.bats || 'R', pos: p.lastPos || defaultPos(p) })) : [];
-  const rows = parseLineupText(text, roster);
-  if (!rows.length) { toast('No names found — try again, or type one hitter per line'); return; }
-  const mine = st.mode === 'edit' && game ? Object.values(game.hitters).filter(h => !isPlaceholder(h.name)) : [];
-  const taken = new Set();
-  st.rows = rows.map(r => {
-    const h = mine.find(x => !taken.has(x.id) && norm(x.name) === norm(r.name));
-    if (h) taken.add(h.id);
-    return { hid: h ? h.id : null, name: r.name, num: r.num || '', pos: r.pos || '', bats: r.bats || 'R', scan: r.matched ? 'match' : 'new' };
-  });
-  while (st.rows.length < 9) st.rows.push(EMPTY_ROW());
-  const m = rows.filter(r => r.matched).length;
-  st.scanNote = `Read <b>${rows.length} hitters</b>. ` + (m ? `<span class="okText">${m} found on the roster.</span> ` : '') +
-    (rows.length - m ? `${rows.length - m === 1 ? '1 name marked <b>NEW</b> is' : rows.length - m + ' names marked <b>NEW</b> are'} not on the roster: check the spelling. ` : '') + 'Tap <b>Pos</b> on each spot to set positions.';
-  st.sel = null;
-  renderSetup();
 }
 function previousLineup(opp) {
   if (!opp) return null;
@@ -1111,8 +1038,7 @@ function openMore() {
     <div class="pb list">
       <button class="btn" data-a="endNR">Inning ended during this at-bat (caught stealing, pickoff…)</button>
       <button class="btn" data-a="endCI">Catcher's interference</button>
-      <button class="btn" data-a="pitcher">Change pitcher</button>
-      <button class="btn" data-a="editGame">Edit lineup / substitution</button>
+      <button class="btn" data-a="editGame">Substitution / fix the lineup</button>
     </div>
   </div>`);
 }
@@ -1152,7 +1078,7 @@ function newAB(g) {
 }
 const actions = {
   noop() {},
-  tab(d) { ui.tab = d.v; if (d.v === 'ask' && game) { ui.ask.hid = curBid(game); ui.ask.pkey = norm(pitcherName(game, game.pitcherId)); } render(); },
+  tab(d) { ui.tab = d.v; render(); },
   closeModal() { closeModal(); render(); },
   undo() { closeModal(); undo(); },
   code(d) { tapCode(d.v); },
@@ -1311,15 +1237,11 @@ const actions = {
     rosterDone(null);
   },
   pitcherChip(d) { const el = $('#newPitcher'); if (el) { el.value = d.v; actions.addPitcher(); } },
-  scanLineup() { readSetup(); renderScan(); },
-  scanBack() { const t = $('#scanText'); if (t) ui.setup.scanText = t.value; renderSetup(); },
-  readLineup() { readLineup(); },
   copyLineup() {
     readSetup();
     const prev = previousLineup(ui.setup.opponent);
     if (!prev) { toast(ui.setup.opponent ? 'No earlier game vs ' + ui.setup.opponent : 'Enter the opponent first'); return; }
     ui.setup.rows = prev.order.map(id => { const h = hitter(prev, id); return { hid: null, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', pos: h.pos || '', bats: h.bats || 'R' }; });
-    ui.setup.scanNote = '';
     ui.setup.sel = null;
     renderSetup();
     toast('Copied lineup from ' + fmtDate(prev.date));
@@ -1353,7 +1275,6 @@ const actions = {
   },
   backup() { backup(); },
   restore() { const inp = $('#restoreInput'); inp.value = ''; inp.click(); },
-  csv() { exportCSV(); },
   exportXlsx() { exportXlsx(ui.exportScope); },
   exportTeam(d) { exportXlsx('opp:' + d.k); },
   print() { window.print(); },
@@ -1369,11 +1290,7 @@ const actions = {
   resetCodes() { settings.codes = DEFAULT_CODES.slice(); saveSettings(); render(); },
   toggleSun() { settings.sun = !settings.sun; saveSettings(); render(); },
   hideInstall() { settings.hideInstall = true; saveSettings(); render(); },
-  // Ask tab
-  askQ(d) { ui.ask.q = d.v; render(); },
-  askScope(d) { ui.ask.scope = d.v; render(); },
-  askCount(d) { ui.ask.count = d.v; render(); },
-  askNow() { if (game) { ui.ask.hid = curBid(game); ui.ask.pkey = norm(pitcherName(game, game.pitcherId)); } render(); },
+  scoutScope(d) { ui.scoutScope[d.k] = d.v; render(); },
   // Teams tab
   teamSel(d) { ui.teams.sel = { t: d.t, k: d.k }; ui.teams.tscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
   openHitter(d) { ui.tab = 'teams'; ui.teams.sel = { t: 'hitter', k: d.k, opp: d.opp }; ui.teams.hscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
@@ -1381,8 +1298,6 @@ const actions = {
 };
 // <select> changes
 const changes = {
-  askHitter(v) { ui.ask.hid = v; render(); },
-  askPitcher(v) { ui.ask.pkey = v; render(); },
   teamPScope(v) { ui.teams.pscope = v; render(); },
   teamTScope(v) { ui.teams.tscope = v; render(); },
   teamHScope(v) { ui.teams.hscope = v; render(); },

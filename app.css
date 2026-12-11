@@ -257,8 +257,6 @@ svg.field .pending { fill: #fff; stroke: #000; stroke-width: 0.4; animation: pul
 /* ---------- scrolling pages ---------- */
 .page { height: 100%; overflow-y: auto; padding: 12px; -webkit-overflow-scrolling: touch; }
 .page > * + * { margin-top: 12px; }
-.filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.filters .lab { font-size: 12px; color: var(--muted); font-weight: 700; }
 .tblWrap { overflow-x: auto; }
 table.t { border-collapse: separate; border-spacing: 0; width: 100%; font-variant-numeric: tabular-nums; }
 table.t th, table.t td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
@@ -273,12 +271,6 @@ table.t tr.sep td { border-bottom: 2px solid var(--line); }
 table.t td.tl, table.t th.tl { text-align: left; }
 .empty { padding: 30px; text-align: center; color: var(--muted); }
 
-.hitters { height: 100%; display: grid; grid-template-columns: 260px minmax(0,1fr); }
-.hlist { overflow-y: auto; border-right: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
-.hlist .btn { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; text-align: left; min-height: 52px; flex: none; }
-.hlist .btn > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hmain { overflow-y: auto; padding: 12px; }
-.hmain > * + * { margin-top: 12px; }
 .sprayBig { position: relative; height: 400px; }
 .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 8px; }
 .stat { background: var(--panel2); border-radius: 10px; padding: 8px 10px; }
@@ -286,9 +278,6 @@ table.t td.tl, table.t th.tl { text-align: left; }
 .stat .k { font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; }
 textarea.note { width: 100%; min-height: 90px; resize: vertical; border-radius: 10px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); padding: 10px; }
 @media (max-width: 900px) {
-  .hitters { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
-  .hlist { flex-direction: row; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--line); }
-  .hlist .btn { flex: none; width: 170px; }
   .sprayBig { height: 330px; }
 }
 
@@ -359,7 +348,6 @@ details.howTo .scanSteps li { margin: 8px 0; }
 .rsPrev > div { display: flex; gap: 8px; align-items: center; min-height: 34px; border-bottom: 1px solid var(--line); }
 @media (max-width: 760px) { .lb, .suTop { grid-template-columns: 1fr; } .rcol { position: static; } }
 .scanNote { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-size: 14px; }
-.okText { color: var(--accent); font-weight: 650; }
 .scanSteps { margin: 0; padding-left: 20px; }
 .scanSteps li { margin: 4px 0; }
 .list > * + * { margin-top: 6px; }
@@ -398,25 +386,20 @@ table.t td.wrap { white-space: normal; }
 table.t tr.click { cursor: pointer; }
 table.t tr.click:active td { background: var(--panel2); }
 .muted-msg { background: var(--panel2) !important; color: var(--muted) !important; top: 45% !important; }
-.wrapSeg { flex-wrap: wrap; }
 .stat .v small { display: block; font-size: 12px; color: var(--muted); font-weight: 700; }
 
-/* ---------- Ask ---------- */
-.ask { height: 100%; display: grid; grid-template-columns: 340px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 10px; padding: 10px; }
-.askBar { grid-column: 1 / -1; display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
-.askSel { min-width: 180px; }
-.askSel select { min-width: 200px; }
-.qList { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
-.qGroup { display: flex; flex-direction: column; gap: 6px; }
-.qGroup[hidden] { display: none; }
-.qbtn { justify-content: flex-start; text-align: left; min-height: 48px; }
-.qbtn[hidden] { display: none; }
-.answer { overflow-y: auto; min-width: 0; }
-.ansTitle { margin-bottom: 10px; }
-.ansBody > * + * { margin-top: 10px; }
-@media (max-width: 900px), (orientation: portrait) {
-  .ask { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 240px minmax(0, 1fr); }
-}
+/* ---------- chart Hitter / Pitcher / Team panels ---------- */
+.scoutTop { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.scopeSeg button { max-width: 180px; }
+.scoutFacts { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.sprayMid { position: relative; height: 300px; }
+table.t tr.now td { background: rgba(var(--accent-rgb), 0.12); }
+table.t tr.now td:first-child { color: var(--accent); font-weight: 800; }
+details.settingsBox > summary { cursor: pointer; list-style: revert; }
+details.settingsBox > summary h2 { display: inline; }
+details.settingsBox[open] > summary { margin-bottom: 10px; }
+details.settingsBox .grid2 > .card { background: var(--panel2); }
+.checklist { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
 
 /* ---------- Teams ---------- */
 .teams { height: 100%; display: grid; grid-template-columns: 280px minmax(0, 1fr); }
