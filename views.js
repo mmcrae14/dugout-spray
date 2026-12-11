@@ -374,7 +374,7 @@ function renderTeamPage(tk, opps) {
   const S = hitterSummary(abs);
   const nk = teamNoteKey(o.name);
   return `<div class="pageHead"><h2>${esc(o.name)}</h2><div class="row noprint">${scopeSelect('teamTScope', sc, options)}
-      <button class="btn sm" data-a="exportTeam" data-k="${esc(o.key)}">Excel for ${esc(o.name)}</button><button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
+      <button class="btn sm" data-a="rosterOpen" data-t="${esc(o.name)}">Roster</button><button class="btn sm" data-a="exportTeam" data-k="${esc(o.key)}">Excel for ${esc(o.name)}</button><button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
     ${statBoxes([['Games', games.length], ['PA', S.pa], ['AVG', avg3(S.h, S.ab)], ['K', S.k], ['BB/HBP', S.bb + S.hbp], ['XBH', S.d2 + S.d3 + S.hr], ['GB%', pctStr(S.con.GB, S.ipN)], ['1st-pitch swing', pctStr(S.fpSwing, S.fpN)], ['Whiff%', pctStr(S.whiffs, S.swings)]])}
     <div class="card"><h2>Hitters</h2><p class="muted small noprint">Tap a hitter for the full scouting card.</p>${hitterRowsTable(groups, { link: true })}</div>
     <div class="grid2">

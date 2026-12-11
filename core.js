@@ -2,7 +2,7 @@
    Loaded first; the other scripts share these top-level names. */
 'use strict';
 
-const VERSION = '2.3.6';
+const VERSION = '2.4.0';
 const K = {
   settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes',
   game: id => 'ds2.game.' + id
@@ -124,6 +124,38 @@ let notesT = lsGet('ds2.notesT', {});
 function saveNotes() { lsSet(K.notes, notes); lsSet('ds2.notesT', notesT); }
 function hitterNoteKey(opp, name) { return norm(opp) + '|' + norm(name); }
 function teamNoteKey(opp) { return norm(opp) + '|__team__'; }
+
+// Team rosters, one per team (ours included), keyed by norm(team name):
+// { team, updatedAt, players: [{ id, num, name, pos, grade, bats }] }. pos is what the roster lists ("INF, RHP").
+let rosters = lsGet('ds2.rosters', {});
+if (!rosters || typeof rosters !== 'object' || Array.isArray(rosters)) rosters = {};
+function saveRosters() { lsSet('ds2.rosters', rosters); }
+function getRoster(team) { return rosters[norm(team)] || null; }
+function putRoster(team, players) {
+  const name = String(team || '').trim();
+  if (!name) return null;
+  const r = { team: name, updatedAt: Date.now(), players };
+  rosters[norm(name)] = r;
+  saveRosters();
+  return r;
+}
+// Merge players into a team's roster by name: new names are added; # / position / grade / bats are
+// updated when the incoming row has them. Returns counts.
+function mergeRoster(team, incoming) {
+  const cur = getRoster(team);
+  const players = cur ? cur.players.map(p => Object.assign({}, p)) : [];
+  let added = 0, updated = 0;
+  for (const p of incoming) {
+    if (!p || !p.name || isPlaceholder(p.name)) continue;
+    const m = players.find(x => norm(x.name) === norm(p.name));
+    if (!m) { players.push({ id: uid('r'), num: p.num || '', name: p.name.trim(), pos: p.pos || '', grade: p.grade || '', bats: p.bats || '' }); added++; continue; }
+    let ch = false;
+    for (const f of ['num', 'pos', 'grade', 'bats']) if (p[f] && p[f] !== m[f]) { m[f] = p[f]; ch = true; }
+    if (ch) updated++;
+  }
+  if (added || updated || !cur) putRoster(cur ? cur.team : team, players);
+  return { added, updated };
+}
 
 let index = lsGet(K.index, []);
 const cache = new Map();
@@ -470,6 +502,7 @@ function asPos(tok) {
 }
 const LINEUP_STOP = /^(subs?|substitutes?|reserves?|bench|available|extras?|additional|alternates?|roster|pitchers?\b.*available|coach(es)?)\b/i;
 const LINEUP_HEADER = /^(line\s*-?up|batting\s+order|starters?|order|no\.?|#|name|player|pos(ition)?|bats?|team|date|home|visitors?|vs\.?|opponent|jersey|starting)$/i;
+function titleCaseIfCaps(s) { return s && s === s.toUpperCase() && /[A-Z]{2}/.test(s) ? titleCase(s) : s; }
 function titleCase(s) {
   return s.toLowerCase().replace(/(^|[\s'\-])([a-z])/g, (m, a, b) => a + b.toUpperCase()).replace(/\bMc([a-z])/g, (m, c) => 'Mc' + c.toUpperCase());
 }
@@ -610,4 +643,78 @@ function parseLineupText(text, roster) {
     return { name: k.name, num: r.num || k.num || '', pos: r.pos || k.pos || '', bats: r.bats || k.bats || 'R', matched: true, read: r.name };
   });
   return out.slice(0, 12);
+}
+
+/* ---------------- roster reader (MaxPreps and plain lists) ----------------
+   A MaxPreps roster page copied in Safari comes through as cells separated by tabs/new lines:
+   "# Player Grade Position Height Weight", then per player: number, name, grade, positions, height, weight.
+   Plain lists ("12 John Smith SS") work too. Returns [{ num, name, pos, grade }]. */
+const ROSTER_POS = /^(?:RHP|LHP|P|C|1B|2B|3B|SS|IF|INF|MIF|CIF|OF|LF|CF|RF|UT|UTL|UTIL|DH|EH|CI|MI)$/i;
+const GRADE_RE = /^(?:fr|so|jr|sr|freshman|sophomore|junior|senior|[6-9]th|1[0-2]th|9|1[0-2])\.?$/i;
+const ROSTER_NOISE = /^(?:claimed profile|view profile|profile|photo|-+|—|n\/a|tbd|captain|\(c\))$/i;
+const ROSTER_HEAD = /^(?:#|no\.?|num(?:ber)?|jersey|player|players|name|athlete|grade|gr\.?|yr\.?|year|class|cl\.?|pos(?:ition)?s?|ht\.?|height|wt\.?|weight|b\/t|bats|throws)$/i;
+function rosterPosCell(c) {
+  const parts = String(c).toUpperCase().split(/\s*[,\/]\s*|\s+/).filter(Boolean);
+  return parts.length && parts.every(t => ROSTER_POS.test(t)) ? parts.join(', ') : null;
+}
+function isHeightOrWeight(c) { return /^\d['’]\s*\d{0,2}["”]?$|^\d-\d{1,2}$|^\d{3}(\s*lbs?\.?)?$/i.test(c); }
+function rosterNameCell(c) {
+  if (!/[A-Za-z]{2}/.test(c) || /\d/.test(c) || c.length > 40) return null;
+  if (ROSTER_NOISE.test(c) || ROSTER_HEAD.test(c) || GRADE_RE.test(c) || rosterPosCell(c)) return null;
+  const words = c.split(/\s+/);
+  if (words.length > 5) return null;
+  let name = c.replace(/\s+/g, ' ').trim();
+  const comma = name.match(/^([A-Za-z'\-]+(?:\s+(?:Jr|Sr|II|III)\.?)?),\s*(.+)$/);
+  if (comma) name = `${comma[2]} ${comma[1]}`.trim();
+  if (name === name.toUpperCase()) name = titleCase(name);
+  return name;
+}
+function parseRosterText(text) {
+  const raw = String(text || '').replace(/\r/g, '');
+  const cells = raw.split(/[\n\t]+/).map(c => c.trim()).filter(Boolean);
+  // MaxPreps-style table: a header with Player/Name followed shortly by Grade/Position.
+  const hi = cells.findIndex((c, i) => /^(player|name|athlete)s?$/i.test(c) && cells.slice(i + 1, i + 5).some(x => /^(grade|gr\.?|yr\.?|class|pos(ition)?)$/i.test(x)));
+  const hasGrades = cells.filter(c => GRADE_RE.test(c) && /[a-z]/i.test(c)).length >= 3;
+  if (hi >= 0 || hasGrades) {
+    const out = [];
+    let pending = '', cur = null;
+    for (let i = Math.max(0, hi + 1); i < cells.length; i++) {
+      const c = cells[i];
+      if (/^(staff|coaches|head coach|all-time roster|volunteer|privacy policy)\b/i.test(c) && out.length) break;
+      if (/^#?\d{1,2}$/.test(c)) { pending = c.replace('#', ''); cur = null; continue; }
+      if (GRADE_RE.test(c) && /[a-z]/i.test(c)) { if (cur && !cur.grade) cur.grade = c.replace(/\.$/, '') + '.'; continue; }
+      const pos = rosterPosCell(c);
+      if (pos) { if (cur && !cur.pos) cur.pos = pos; continue; }
+      if (isHeightOrWeight(c) || ROSTER_NOISE.test(c) || ROSTER_HEAD.test(c)) continue;
+      const name = rosterNameCell(c);
+      if (!name) { pending = ''; continue; }
+      // a real roster row has a grade within the next few cells
+      const ahead = cells.slice(i + 1, i + 5);
+      const gi = ahead.findIndex(x => GRADE_RE.test(x) && /[a-z]/i.test(x));
+      const nameBefore = ahead.slice(0, gi < 0 ? 0 : gi).some(x => rosterNameCell(x) && !ROSTER_NOISE.test(x));
+      if (gi < 0 || nameBefore) { pending = ''; cur = null; continue; }
+      cur = { num: pending, name, pos: '', grade: '' };
+      out.push(cur);
+      pending = '';
+    }
+    return dedupeRoster(out);
+  }
+  // Plain list: one player per line ("12 John Smith SS", "Smith, John #12 RHP").
+  const out = [];
+  for (const line of raw.split('\n').map(l => l.trim()).filter(Boolean)) {
+    if (LINEUP_HEADER.test(line.replace(/[:.]$/, '')) || /^(name|player)\b.*\b(pos|position|no|#|grade)\b/i.test(line)) continue;
+    const posTxt = [];
+    const cleaned = line.replace(/\b(RHP|LHP|INF|UTL|UTIL|MIF|CIF)\b/gi, m => { posTxt.push(m.toUpperCase()); return ' '; })
+      .replace(/\b(Fr|So|Jr|Sr)\.(?=\s|$)/g, ' ');
+    const r = parseLineupLine(cleaned);
+    if (!r.name) continue;
+    const num = r.nums.length ? r.nums[0].v : '';
+    const pos = [r.pos, ...posTxt].filter(Boolean).join(', ');
+    out.push({ num, name: r.name, pos, grade: '', bats: r.bats || '' });
+  }
+  return dedupeRoster(out);
+}
+function dedupeRoster(list) {
+  const seen = new Set();
+  return list.filter(p => { const k = norm(p.name); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 80);
 }

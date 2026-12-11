@@ -398,6 +398,12 @@ function renderGames() {
       </div>
     </div>
     <div class="card">
+      <h2>Team rosters</h2>
+      <p class="muted small" style="margin:0">Load each opponent's roster from MaxPreps at home. On game day, New game shows it next to the batting order. Mark one roster as <b>our team</b> for one-tap pitcher choices. Rosters are included in backups.</p>
+      <div class="row"><button class="btn primary" data-a="rosterNew">⬇ Load a roster from MaxPreps</button></div>
+      ${Object.values(rosters).sort((a, b) => (settings.ourTeam === norm(b.team)) - (settings.ourTeam === norm(a.team)) || a.team.localeCompare(b.team)).map(r => `<div class="gameRow"><div class="info"><div class="o ell">${esc(r.team)}${settings.ourTeam === norm(r.team) ? ' <span class="tag">our team</span>' : ''}</div><div class="muted small">${r.players.length} players · updated ${esc(fmtWhen(r.updatedAt))}</div></div><button class="btn sm" data-a="rosterOpen" data-t="${esc(r.team)}">Edit</button></div>`).join('') || '<div class="muted small">No rosters yet.</div>'}
+    </div>
+    <div class="card">
       <h2>Export for Google Sheets / Excel</h2>
       <p class="muted small" style="margin:0">One file with 10 tabs: games, pitchers, pitch mix by count (two layouts), results by pitch, hitters, hitter vs each pitch, every at-bat and every pitch. Opens in Google Sheets with filters on every column.</p>
       <div class="row">
@@ -430,11 +436,12 @@ function renderGames() {
       <div class="grid2 checklist">
         <div><b>Before</b><ul>
           <li>Open the app from the <b>Home Screen icon</b>, not Safari.</li>
-          <li>Games → <b>New game</b> → opponent → <b>Use last lineup vs this opponent</b> → fix names.</li>
+          <li>At home: load the opponent's roster from <b>MaxPreps</b> (Games → Team rosters).</li>
+          <li><b>New game</b> → opponent → tap each spot, then the player → tap <b>Pos</b>.</li>
           <li>Spell names the same every time. That is how a hitter's history follows them.</li></ul></div>
         <div><b>During</b><ul>
           <li>Tap <b>pitch + result</b> for every pitch. Wrong tap? <b>Undo</b>.</li>
-          <li>Pitching change: tap <b>P:</b> in the top bar. Sub: More… → Edit lineup → <b>Sub</b>.</li>
+          <li>Pitching change: tap <b>P:</b> in the top bar. Sub: More… → Edit lineup → tap the spot, then the new player.</li>
           <li>Coach asks something? <b>Scout</b> above the field, or the <b>Ask</b> tab.</li></ul></div>
         <div><b>After</b><ul>
           <li>Games → <b>Mark game final</b>. The share sheet opens: tap <b>Drive</b>.</li>
@@ -513,7 +520,7 @@ async function shareFile(blob, name, type) {
 function slugify(s) { return norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
 
 async function backup() {
-  const data = { app: 'dugout-spray', v: 2, exportedAt: new Date().toISOString(), settings: { codes: settings.codes }, notes, notesT, games: allGames() };
+  const data = { app: 'dugout-spray', v: 2, exportedAt: new Date().toISOString(), settings: { codes: settings.codes, ourTeam: settings.ourTeam || '' }, notes, notesT, rosters, games: allGames() };
   const d = new Date();
   const name = `dugout-spray-backup-${todayISO()}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.json`;
   const res = await shareFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), name, 'application/json');
@@ -554,8 +561,20 @@ function restoreFromFile(file) {
     // Pitch buttons: take the backup's list if this iPad still has the default one.
     const bc = data.settings && Array.isArray(data.settings.codes) ? data.settings.codes.filter(c => typeof c === 'string' && c && c !== UNKNOWN) : [];
     if (bc.length && settings.codes.join() === DEFAULT_CODES.join() && bc.join() !== settings.codes.join()) { settings.codes = bc; saveSettings(); }
+    // Rosters: take a team's roster from the backup when this iPad has none or an older one.
+    let rosterN = 0;
+    if (data.rosters && typeof data.rosters === 'object') {
+      for (const [k, r] of Object.entries(data.rosters)) {
+        if (!r || typeof r.team !== 'string' || !Array.isArray(r.players)) continue;
+        const players = r.players.filter(p => p && typeof p.name === 'string' && p.name.trim()).map(p => ({ id: String(p.id || uid('r')), num: String(p.num || ''), name: p.name.trim(), pos: String(p.pos || ''), grade: String(p.grade || ''), bats: String(p.bats || '') }));
+        const mine = rosters[norm(r.team)];
+        if (!mine || (r.updatedAt || 0) > (mine.updatedAt || 0)) { rosters[norm(r.team)] = { team: r.team, updatedAt: r.updatedAt || Date.now(), players }; rosterN++; }
+      }
+      if (rosterN) saveRosters();
+    }
+    if (data.settings && typeof data.settings.ourTeam === 'string' && data.settings.ourTeam && !settings.ourTeam) { settings.ourTeam = data.settings.ourTeam; saveSettings(); }
     if (!game && index.length) setGame(loadGame(latestGameId()));
-    toast(`Restore done: ${added} added, ${updated} updated${skipped ? `, ${skipped} damaged game${skipped > 1 ? 's' : ''} skipped` : ''}`);
+    toast(`Restore done: ${added} added, ${updated} updated${rosterN ? `, ${rosterN} roster${rosterN > 1 ? 's' : ''}` : ''}${skipped ? `, ${skipped} damaged game${skipped > 1 ? 's' : ''} skipped` : ''}`);
     render();
   };
   reader.readAsText(file);
@@ -616,17 +635,21 @@ function openModal(html, sticky) {
 }
 function closeModal() { const m = $('#modal'); m.hidden = true; m.innerHTML = ''; ui.setup = null; }
 
+/* ---------------- lineup builder (New game / Edit lineup) ----------------
+   Left: the batting order. Right: the team's roster. Tap a spot, then tap a player (or drag a player
+   onto a spot); tap Pos to pick the position; tap R/L/S to change how he bats. */
+const EMPTY_ROW = () => ({ hid: null, name: '', num: '', pos: '', bats: 'R' });
+const FIELD_POS = ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF'];
+const PICK_POS = [...FIELD_POS, 'DH', 'EH'];
+
 function openSetup(mode) {
   if (mode === 'edit' && game) {
     ui.setup = {
-      mode, opponent: game.opponent, date: game.date, pitcher: '',
+      mode, opponent: game.opponent, date: game.date, pitcher: '', sel: null, posFor: null, filter: '',
       rows: game.order.map(id => { const h = hitter(game, id); return { hid: id, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', pos: h.pos || '', bats: h.bats || 'R' }; })
     };
   } else {
-    ui.setup = {
-      mode: 'new', opponent: '', date: todayISO(), pitcher: '',
-      rows: Array.from({ length: 9 }, () => ({ hid: null, name: '', num: '', pos: '', bats: 'R' }))
-    };
+    ui.setup = { mode: 'new', opponent: '', date: todayISO(), pitcher: '', sel: 0, posFor: null, filter: '', rows: Array.from({ length: 9 }, EMPTY_ROW) };
   }
   renderSetup();
 }
@@ -634,63 +657,183 @@ function readSetup() {
   const st = ui.setup;
   if (!st) return;
   const m = $('#modal');
-  const v = id => { const el = m.querySelector('#' + id); return el ? el.value : ''; };
-  st.opponent = v('suOpp'); st.date = v('suDate'); st.pitcher = v('suPitcher');
-  m.querySelectorAll('.luRow').forEach((row, i) => {
-    if (!st.rows[i]) return;
-    st.rows[i].num = row.querySelector('[data-f=num]').value;
-    st.rows[i].name = row.querySelector('[data-f=name]').value;
-    st.rows[i].pos = row.querySelector('[data-f=pos]').value.trim().toUpperCase();
-    st.rows[i].bats = row.querySelector('[data-f=bats]').value;
-  });
+  const v = id => { const el = m.querySelector('#' + id); return el ? el.value : null; };
+  const o = v('suOpp'); if (o !== null) st.opponent = o;
+  const d = v('suDate'); if (d !== null) st.date = d;
+  const p = v('suPitcher'); if (p !== null) st.pitcher = p;
+}
+// Saved spelling of a team (from its roster or earlier games), so "central " and "Central" stay one team.
+function teamSpelling(name) {
+  const k = norm(name);
+  if (!k) return String(name || '').trim();
+  if (rosters[k]) return rosters[k].team;
+  const s = index.find(x => norm(x.opponent) === k);
+  return s ? s.opponent : String(name).trim();
+}
+// The team's roster plus anyone charted against them who isn't on it yet.
+function teamPlayers(team) {
+  if (!String(team || '').trim()) return [];
+  const known = knownRoster(team);
+  const r = getRoster(team);
+  const list = r ? r.players.map(p => Object.assign({}, p, { src: 'roster' })) : [];
+  for (const p of list) {
+    const k = known.find(x => norm(x.name) === norm(p.name));
+    if (k) { p.lastPos = k.pos; if (!p.bats) p.bats = k.bats; if (!p.num) p.num = k.num; }
+  }
+  for (const k of known) if (!list.some(p => norm(p.name) === norm(k.name))) list.push({ id: '', num: k.num, name: k.name, pos: '', grade: '', bats: k.bats, lastPos: k.pos, src: 'games' });
+  const n = v => (v === '' || v == null ? 999 : Number(v));
+  return list.sort((a, b) => n(a.num) - n(b.num) || a.name.localeCompare(b.name));
+}
+function defaultPos(p) {
+  if (p.lastPos) return p.lastPos;
+  const t = String(p.pos || '').split(/\s*,\s*/).filter(Boolean);
+  return t.length === 1 && FIELD_POS.includes(t[0]) ? t[0] : '';
+}
+function ourPitcherNames() {
+  const out = [];
+  const r = settings.ourTeam && rosters[settings.ourTeam];
+  if (r) { const ps = r.players.filter(p => /\b(P|RHP|LHP)\b/i.test(p.pos || '')); (ps.length ? ps : r.players).forEach(p => out.push(p.name)); }
+  for (const g of sortGames(allGames())) for (const p of g.pitchers) out.push(p.name);
+  const seen = new Set();
+  return out.filter(n => n && !/^pitcher \d+$/i.test(n) && !seen.has(norm(n)) && seen.add(norm(n))).slice(0, 16);
+}
+function teamChoices() {
+  const m = new Map();
+  for (const s of sortGames(index)) if (s.opponent && !m.has(norm(s.opponent))) m.set(norm(s.opponent), s.opponent);
+  for (const [k, r] of Object.entries(rosters)) if (!m.has(k)) m.set(k, r.team);
+  if (settings.ourTeam) m.delete(settings.ourTeam);
+  return [...m.values()].slice(0, 18);
 }
 function renderSetup() {
   const st = ui.setup;
-  const opps = [...new Set(index.map(s => s.opponent))].filter(Boolean);
-  const pitchers = [...new Set(allGames().flatMap(g => g.pitchers.map(p => p.name)))];
-  const rows = st.rows.map((r, i) => `<div class="luRow">
-      <span class="slot ${r.scan || ''}">${i + 1}</span>
-      <input class="inp" data-f="num" placeholder="#" value="${esc(r.num)}" inputmode="numeric" />
-      <input class="inp" data-f="name" placeholder="Hitter ${i + 1}" value="${esc(r.name)}" autocapitalize="words" autocomplete="off" ${r.scan ? `title="${r.scan === 'match' ? 'Matched to an earlier game' + (r.read && r.read !== r.name ? ' (card read “' + esc(r.read) + '”)' : '') : 'New name — check it against the card'}"` : ''} />
-      <input class="inp" data-f="pos" placeholder="Pos" value="${esc(r.pos || '')}" list="posList" maxlength="4" autocapitalize="characters" autocomplete="off" />
-      <select class="inp" data-f="bats">${['R', 'L', 'S'].map(b => `<option ${r.bats === b ? 'selected' : ''}>${b}</option>`).join('')}</select>
-      ${st.mode === 'edit' && r.hid ? `<button class="btn sm" data-a="subIn" data-i="${i}" title="Replace with a substitute">Sub</button>` : '<span></span>'}
-    </div>`).join('');
-  openModal(`<div class="panel">
-    <div class="ph"><h2>${st.mode === 'edit' ? 'Edit game & lineup' : 'New game'}</h2><button class="btn sm ghost" data-a="closeModal">Close</button></div>
-    <div class="pb">
-      <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
-        <div><label class="f">Opponent</label><input class="inp" id="suOpp" list="oppList" value="${esc(st.opponent)}" placeholder="Opponent" autocapitalize="words" autocomplete="off" /></div>
+  if (!st) return;
+  const m = $('#modal');
+  const keep = {};
+  if (!m.hidden) m.querySelectorAll('[data-keepscroll]').forEach(el => { keep[el.dataset.keepscroll] = el.scrollTop; });
+  const f = m.querySelector('#rFilter');
+  if (st.clearFilter) { st.filter = ''; st.clearFilter = false; } else if (f) st.filter = f.value;
+  const opp = st.opponent.trim();
+  const players = teamPlayers(opp);
+  st.list = players;
+  const slotOf = new Map();
+  st.rows.forEach((r, i) => { if (r.name) slotOf.set(norm(r.name), i); });
+  const usedPos = new Set(st.rows.map(r => r.pos).filter(Boolean));
+  const slots = st.rows.map((r, i) => {
+    const sub = st.mode === 'edit' && r.oldHid && r.name;
+    const grid = st.posFor === i ? `<div class="posGrid">${PICK_POS.map(p => `<button class="btn sm ${r.pos === p ? 'on' : ''} ${usedPos.has(p) && r.pos !== p && FIELD_POS.includes(p) ? 'used' : ''}" data-a="setPos" data-i="${i}" data-v="${p}">${p}</button>`).join('')}<button class="btn sm ghost" data-a="setPos" data-i="${i}" data-v="">None</button></div>` : '';
+    return `<div class="bslot ${i === st.sel ? 'sel' : ''} ${r.name ? '' : 'empty'}" data-slot="${i}">
+        <span class="grip" data-drag="slot" data-i="${i}" aria-label="Drag to move">≡</span>
+        <span class="bn">${i + 1}</span>
+        <button class="bpl" data-a="selSlot" data-i="${i}">${r.name ? `<b class="bnum">${r.num ? '#' + esc(r.num) : ''}</b><span class="ell">${esc(r.name)}</span>${sub ? '<span class="subTag">SUB</span>' : ''}${r.scan === 'new' ? '<span class="subTag" title="Not on the roster yet">NEW</span>' : ''}` : `<span class="muted">${i === st.sel ? (opp ? 'Tap a player →' : 'Pick the opponent first') : 'Empty'}</span>`}</button>
+        <button class="btn sm bpos ${r.pos ? '' : 'need'}" data-a="posPick" data-i="${i}">${esc(r.pos || 'Pos')}</button>
+        <button class="btn sm bbat" data-a="batCycle" data-i="${i}" title="Bats (tap to change)">${esc(r.bats || 'R')}</button>
+        ${r.name ? `<button class="btn sm ghost bx" data-a="slotClear" data-i="${i}" aria-label="Take out of the lineup">✕</button>` : '<span></span>'}
+      </div>${grid}`;
+  }).join('');
+  const plist = players.map((p, k) => {
+    const s = slotOf.get(norm(p.name));
+    return `<button class="rp ${s != null ? 'in' : ''}" data-a="pickPlayer" data-k="${k}" data-drag="player" data-search="${esc(norm((p.num || '') + ' ' + p.name))}">
+      <b class="rn">${p.num ? '#' + esc(p.num) : ''}</b><span class="ell">${esc(p.name)}</span>
+      <span class="rtag">${esc([p.pos || p.lastPos, p.grade].filter(Boolean).join(' · '))}</span>${s != null ? `<span class="inTag">${s + 1}</span>` : ''}</button>`;
+  }).join('');
+  const teams = teamChoices();
+  const pitchers = st.mode === 'new' ? ourPitcherNames() : [];
+  const rosterHead = opp ? (getRoster(opp) ? `${esc(getRoster(opp).team)} roster (${players.length})` : players.length ? `${esc(opp)} — from earlier games (${players.length})` : `${esc(opp)} roster`) : 'Roster';
+  openModal(`<div class="panel wide">
+    <div class="ph"><h2>${st.mode === 'edit' ? 'Edit lineup / subs' : 'New game'}</h2><button class="btn sm ghost" data-a="closeModal">Close</button></div>
+    <div class="pb" data-keepscroll="pb">
+      <div class="suTop">
+        <div><label class="f">Opponent</label><input class="inp" id="suOpp" list="oppList" value="${esc(st.opponent)}" placeholder="Opponent" autocapitalize="words" autocomplete="off" data-change="setupOpp" enterkeyhint="done" /></div>
         <div><label class="f">Date</label><input class="inp" id="suDate" type="date" value="${esc(st.date)}" /></div>
         ${st.mode === 'new' ? `<div><label class="f">Our starting pitcher</label><input class="inp" id="suPitcher" list="pList" value="${esc(st.pitcher)}" placeholder="Pitcher name" autocapitalize="words" autocomplete="off" /></div>` : ''}
       </div>
-      <datalist id="oppList">${opps.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
-      <datalist id="posList">${POSITIONS.map(o => `<option value="${o}">`).join('')}</datalist>
-      ${st.scanNote ? `<div class="scanNote">${st.scanNote}</div>` : ''}
+      <datalist id="oppList">${teams.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
       <datalist id="pList">${pitchers.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
-      <div class="row" style="justify-content:space-between">
-        <div class="secTitle" style="margin:0">Their lineup</div>
-        <div class="row">
-          <button class="btn sm primary" data-a="scanLineup">📷 Scan lineup card</button>
-          ${st.mode === 'new' ? `<button class="btn sm" data-a="copyLineup">Use last lineup vs this opponent</button>` : ''}
-          <button class="btn sm" data-a="slotMinus" ${st.rows.length <= 1 ? 'disabled' : ''}>− slot</button>
-          <button class="btn sm" data-a="slotPlus" ${st.rows.length >= 12 ? 'disabled' : ''}>+ slot</button>
+      ${st.mode === 'new' && !opp && teams.length ? `<div class="chips"><span class="muted small">Opponent:</span>${teams.map(t => `<button class="btn sm" data-a="pickTeam" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
+      ${st.mode === 'new' && pitchers.length ? `<div class="chips"><span class="muted small">Our pitcher:</span>${pitchers.map(n => `<button class="btn sm ${norm(st.pitcher) === norm(n) ? 'on' : ''}" data-a="pickPitcher" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
+      ${st.scanNote ? `<div class="scanNote">${st.scanNote}</div>` : ''}
+      <div class="lb">
+        <div class="lcol">
+          <div class="row" style="justify-content:space-between">
+            <div class="secTitle" style="margin:0">Batting order</div>
+            <div class="row">
+              ${st.mode === 'new' ? `<button class="btn sm" data-a="copyLineup">Last lineup</button>` : ''}
+              <button class="btn sm" data-a="scanLineup">Paste card</button>
+              <button class="btn sm" data-a="slotMinus" ${st.rows.length <= 1 ? 'disabled' : ''} aria-label="Remove a spot">−</button>
+              <button class="btn sm" data-a="slotPlus" ${st.rows.length >= 12 ? 'disabled' : ''} aria-label="Add a spot">+</button>
+            </div>
+          </div>
+          <div class="blist">${slots}</div>
+          <p class="muted small" style="margin:0">${st.mode === 'edit' ? 'Substitution: tap the spot, then tap the new player. The sub gets his own at-bats; drag ≡ to change the order.' : 'Tap a spot, then a player (or drag a player onto a spot). Drag ≡ to move a spot.'}</p>
+        </div>
+        <div class="rcol">
+          <div class="row" style="justify-content:space-between">
+            <div class="secTitle ell" style="margin:0">${rosterHead}</div>
+            <div class="row">
+              <button class="btn sm" data-a="rosterImport" ${opp ? '' : 'disabled'}>⬇ MaxPreps</button>
+              <button class="btn sm" data-a="rosterEdit" ${opp ? '' : 'disabled'}>Edit roster</button>
+            </div>
+          </div>
+          ${players.length > 8 ? `<input class="inp" id="rFilter" data-filter="#rList" placeholder="Find name or #" autocomplete="off" autocorrect="off" spellcheck="false" value="${esc(st.filter || '')}" />` : ''}
+          <div id="rList" class="rlist" data-keepscroll="r">${plist || `<div class="muted small" style="padding:10px">${opp ? `No roster for ${esc(opp)} yet. Tap <b>⬇ MaxPreps</b> at home to load it, or add players below.` : 'Pick or type the opponent to see their roster.'}</div>`}<div class="qEmpty muted small" hidden style="padding:10px">No match.</div></div>
+          <div class="addP">
+            <input class="inp" id="apNum" placeholder="#" inputmode="numeric" autocomplete="off" enterkeyhint="next" />
+            <input class="inp" id="apName" placeholder="Add a player" autocapitalize="words" autocomplete="off" autocorrect="off" enterkeyhint="done" />
+            <button class="btn sm primary" data-a="addPlayer" ${opp ? '' : 'disabled'}>Add</button>
+          </div>
         </div>
       </div>
-      <div class="quickFill">
-        <div class="muted small">Quick fill, top to bottom in batting order (spaces between; use - to skip one):</div>
-        <div class="qfRow">
-          <input class="inp" id="qfNum" placeholder="#: 23 35 12 4 10 …" autocomplete="off" autocorrect="off" spellcheck="false" />
-          <input class="inp" id="qfPos" placeholder="Pos: 2 7 1 5 6 or C LF P …" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" />
-          <input class="inp" id="qfBats" placeholder="Bats: R R L S …" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" />
-          <button class="btn sm primary" data-a="quickFill">Fill</button>
-        </div>
-      </div>
-      <div class="list">${rows}</div>
-      ${st.mode === 'edit' ? '<p class="muted small">Fix a typo by editing the name. For a substitution tap <b>Sub</b> so the new player gets their own at-bats.</p>' : ''}
     </div>
-    <div class="pf"><button class="btn ghost" data-a="closeModal">Cancel</button><button class="btn primary" data-a="saveSetup">${st.mode === 'edit' ? 'Save' : 'Start game'}</button></div>
+    <div class="pf"><button class="btn ghost" data-a="closeModal">Cancel</button><button class="btn primary" data-a="saveSetup">${st.mode === 'edit' ? 'Save lineup' : 'Start game'}</button></div>
   </div>`, true);
+  m.querySelector('.panel').dataset.a = 'noop';
+  m.querySelectorAll('[data-keepscroll]').forEach(el => { if (keep[el.dataset.keepscroll]) el.scrollTop = keep[el.dataset.keepscroll]; });
+  const nf = m.querySelector('#rFilter');
+  if (nf && st.filter) nf.dispatchEvent(new Event('input', { bubbles: true }));
+  if (st.focus) { const el = m.querySelector(st.focus); st.focus = null; if (el) el.focus(); }
+}
+function nextEmpty(rows, from) {
+  for (let k = 0; k < rows.length; k++) { const i = (from + k) % rows.length; if (!rows[i].name) return i; }
+  return -1;
+}
+function placePlayer(p, i) {
+  const st = ui.setup;
+  if (!st || !p) return;
+  readSetup();
+  const rows = st.rows;
+  if (i == null || i < 0 || i >= rows.length) i = nextEmpty(rows, 0);
+  if (i < 0) { toast('The lineup is full. Tap a spot first to replace that player.'); return; }
+  const j = rows.findIndex(r => r.name && norm(r.name) === norm(p.name));
+  if (j === i) { st.sel = null; renderSetup(); return; }
+  if (j >= 0) {
+    [rows[i], rows[j]] = [rows[j], rows[i]];   // already batting: the two spots trade places
+  } else {
+    const old = rows[i];
+    const row = { hid: null, name: p.name, num: p.num || '', pos: old.name ? old.pos : (old.pos || defaultPos(p)), bats: p.bats || 'R' };
+    if (st.mode === 'edit') {
+      const back = game && Object.values(game.hitters).find(x => norm(x.name) === norm(p.name) && !rows.some(r => r.hid === x.id));
+      if (back) row.hid = back.id;                                    // re-entry keeps his record
+      else if (old.hid && !old.name) row.hid = old.hid;               // naming a "Hitter 3" placeholder
+      if (old.hid && old.name && old.hid !== row.hid) row.oldHid = old.hid;   // substitution
+      else if (old.oldHid && !row.hid) row.oldHid = old.oldHid;
+    }
+    rows[i] = row;
+  }
+  const ne = nextEmpty(rows, i);
+  st.sel = ne >= 0 ? ne : null;
+  st.posFor = null;
+  st.clearFilter = true;
+  st.scanNote = '';
+  renderSetup();
+}
+function moveSlot(from, to) {
+  const st = ui.setup;
+  if (!st || from === to || from < 0 || to < 0) return;
+  readSetup();
+  const [r] = st.rows.splice(from, 1);
+  st.rows.splice(to, 0, r);
+  st.sel = null; st.posFor = null;
+  renderSetup();
 }
 // Everyone we've charted on this team, newest game first (used to fix names read off a card).
 function knownRoster(opp) {
@@ -704,22 +847,21 @@ function knownRoster(opp) {
 }
 function renderScan() {
   const st = ui.setup;
-  const known = index.find(x => norm(x.opponent) === norm(st.opponent));
-  if (known) st.opponent = known.opponent;   // use the saved spelling of the team
-  const roster = st.opponent.trim() ? knownRoster(st.opponent) : [];
+  st.opponent = teamSpelling(st.opponent);
+  const roster = st.opponent.trim() ? teamPlayers(st.opponent) : [];
   openModal(`<div class="panel">
-    <div class="ph"><h2>Scan lineup card</h2><button class="btn sm ghost" data-a="scanBack">Back</button></div>
+    <div class="ph"><h2>Paste lineup card</h2><button class="btn sm ghost" data-a="scanBack">Back</button></div>
     <div class="pb">
       <ol class="scanSteps">
-        <li>Take a photo of the whole card with the <b>Camera</b> app.</li>
-        <li>Open the photo, tap the <b>Live Text</b> button (bottom corner), then <b>Copy All</b>.</li>
-        <li>Come back here, press and hold in the box below, tap <b>Paste</b>, then <b>Read lineup</b>.</li>
+        <li>Take a photo of the card with the <b>Camera</b> app.</li>
+        <li>Open the photo, tap <b>Live Text</b> (bottom corner), then <b>Copy All</b>.</li>
+        <li>Press and hold in the box below, tap <b>Paste</b>, then <b>Read lineup</b>.</li>
       </ol>
-      <p class="muted small" style="margin:0">Names come through in batting order. Jersey numbers and positions are filled in when the text keeps each row together, or from earlier games vs this team; otherwise type them in. Typing one hitter per line works too.</p>
-      <textarea class="note" id="scanText" style="min-height:220px" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="1  12  Tyler Brooks  SS
-2  7  Luis Ortega  CF
+      <textarea class="note" id="scanText" style="min-height:220px" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="One hitter per line works too:
+Tyler Brooks
+Luis Ortega
 …">${esc(st.scanText || '')}</textarea>
-      <p class="muted small" style="margin:0">${roster.length ? `Names are matched to the <b>${roster.length} hitters</b> already charted vs ${esc(st.opponent)}, so spelling, numbers and bats stay consistent.` : st.opponent.trim() ? `No earlier games vs ${esc(st.opponent)}, so names are used as read.` : 'Tip: enter the opponent first so names can be matched to earlier games.'}</p>
+      <p class="muted small" style="margin:0">${roster.length ? `Names are matched to the <b>${roster.length} players</b> on the ${esc(st.opponent)} roster, so numbers come from the roster.` : st.opponent.trim() ? `No roster for ${esc(st.opponent)} yet, so names are used as read.` : 'Tip: pick the opponent first so names are matched to their roster.'}</p>
     </div>
     <div class="pf"><button class="btn ghost" data-a="scanBack">Back</button><button class="btn primary" data-a="readLineup">Read lineup</button></div>
   </div>`, true);
@@ -728,38 +870,22 @@ function readLineup() {
   const st = ui.setup;
   const text = ($('#scanText') || {}).value || '';
   st.scanText = text;
-  const rows = parseLineupText(text, st.opponent.trim() ? knownRoster(st.opponent) : []);
-  if (!rows.length) { toast('No names found — try scanning again, or type one hitter per line'); return; }
-  // Editing a game: a hitter already in this game keeps their id (and at-bats) wherever they now bat.
-  // Matching is by name, never by slot, so a reordered card can't hand one player's at-bats to another.
+  const roster = st.opponent.trim() ? teamPlayers(st.opponent).map(p => ({ name: p.name, num: p.num || '', bats: p.bats || 'R', pos: p.lastPos || defaultPos(p) })) : [];
+  const rows = parseLineupText(text, roster);
+  if (!rows.length) { toast('No names found — try again, or type one hitter per line'); return; }
   const mine = st.mode === 'edit' && game ? Object.values(game.hitters).filter(h => !isPlaceholder(h.name)) : [];
   const taken = new Set();
   st.rows = rows.map(r => {
     const h = mine.find(x => !taken.has(x.id) && norm(x.name) === norm(r.name));
     if (h) taken.add(h.id);
-    return { hid: h ? h.id : null, name: r.name, num: r.num || '', pos: r.pos || '', bats: r.bats || 'R', scan: r.matched ? 'match' : 'new', read: r.read || '' };
+    return { hid: h ? h.id : null, name: r.name, num: r.num || '', pos: r.pos || '', bats: r.bats || 'R', scan: r.matched ? 'match' : 'new' };
   });
+  while (st.rows.length < 9) st.rows.push(EMPTY_ROW());
   const m = rows.filter(r => r.matched).length;
-  st.scanNote = `Read <b>${rows.length} hitters</b> from the card.` +
-    (m ? ` <span class="okText">${m} matched earlier games</span> (green numbers).` : '') +
-    (rows.length - m ? ` <b>Check the ${rows.length - m === rows.length ? '' : 'other '}names, numbers and positions against the card</b>, then save.` : ' Check, then save.');
+  st.scanNote = `Read <b>${rows.length} hitters</b>. ` + (m ? `<span class="okText">${m} found on the roster.</span> ` : '') +
+    (rows.length - m ? `${rows.length - m === 1 ? '1 name marked <b>NEW</b> is' : rows.length - m + ' names marked <b>NEW</b> are'} not on the roster: check the spelling. ` : '') + 'Tap <b>Pos</b> on each spot to set positions.';
+  st.sel = null;
   renderSetup();
-}
-// Type a whole column at once (jersey #s, positions, bats) instead of tapping each slot.
-// Positions can be letters (SS) or scorebook numbers (6 = SS).
-function quickFill() {
-  const val = id => (($('#' + id) || {}).value || '').trim();
-  const nums = val('qfNum'), pos = val('qfPos'), bats = val('qfBats');
-  readSetup();
-  const st = ui.setup;
-  const toks = v => v.split(/[\s,;\/|]+/).filter(Boolean);
-  let n = 0, p = 0, b = 0;
-  toks(nums).forEach((t, i) => { const r = st.rows[i]; if (r && /^#?\d{1,3}$/.test(t)) { r.num = t.replace('#', ''); n++; } });
-  toks(pos).forEach((t, i) => { const r = st.rows[i]; const v = asPos(t) || POS_NUM[Number(t)]; if (r && v) { r.pos = v; p++; } });
-  toks(bats).forEach((t, i) => { const r = st.rows[i]; const v = t.toUpperCase().replace(/^B$/, 'S'); if (r && /^[LRS]$/.test(v)) { r.bats = v; b++; } });
-  if (!n && !p && !b) { toast('Type the numbers or positions in batting order, with spaces between'); return; }
-  renderSetup();
-  toast(`Filled ${[n && n + ' numbers', p && p + ' positions', b && b + ' bats'].filter(Boolean).join(', ')} — check them against the card`);
 }
 function previousLineup(opp) {
   if (!opp) return null;
@@ -771,9 +897,10 @@ function saveSetup() {
   const st = ui.setup;
   if (!st) return;
   if (!st.opponent.trim()) { toast('Enter the opponent'); return; }
-  // reuse an existing spelling so "central" and "Central " stay the same team
-  const known = index.find(s => norm(s.opponent) === norm(st.opponent));
-  if (known) st.opponent = known.opponent;
+  st.opponent = teamSpelling(st.opponent);
+  // Everyone in the lineup goes on the team's roster (numbers and bats kept up to date).
+  const named = st.rows.filter(r => r.name.trim()).map(r => ({ name: r.name.trim(), num: (r.num || '').trim(), bats: r.bats }));
+  if (named.length) mergeRoster(st.opponent, named);
   if (st.mode === 'new') {
     const g = newGameObj({ opponent: st.opponent, date: st.date, pitcherName: st.pitcher, rows: st.rows });
     setGame(g);
@@ -793,11 +920,11 @@ function saveSetup() {
     st.rows.forEach((r, i) => {
       const name = r.name.trim() || `Hitter ${i + 1}`;
       if (r.hid && g.hitters[r.hid]) {
-        Object.assign(g.hitters[r.hid], { name, num: r.num.trim(), bats: r.bats, pos: (r.pos || '').trim().toUpperCase() });
+        Object.assign(g.hitters[r.hid], { name, num: (r.num || '').trim(), bats: r.bats, pos: (r.pos || '').trim().toUpperCase() });
         order.push(r.hid);
       } else {
         const id = uid('h');
-        g.hitters[id] = { id, name, num: r.num.trim(), bats: r.bats, pos: (r.pos || '').trim().toUpperCase() };
+        g.hitters[id] = { id, name, num: (r.num || '').trim(), bats: r.bats, pos: (r.pos || '').trim().toUpperCase() };
         order.push(id);
         // Pinch hitter mid at-bat: the substitute inherits the count (the pitches stay on the record).
         const open = r.oldHid ? openAB(g, r.oldHid) : null;
@@ -814,6 +941,111 @@ function saveSetup() {
   toast('Lineup saved');
 }
 
+/* ---------------- team rosters ---------------- */
+function openRoster(team, view, back) {
+  const r = getRoster(team);
+  ui.rost = {
+    team: r ? r.team : String(team || '').trim(), orig: r ? r.team : '', view: view || 'edit', back: !!back,
+    rows: r ? r.players.map(p => Object.assign({}, p)) : [], text: '', preview: null,
+    ours: !!r && settings.ourTeam === norm(r.team)
+  };
+  if (ui.rost.view === 'edit' && !ui.rost.rows.length) for (let i = 0; i < 3; i++) ui.rost.rows.push({ id: uid('r'), num: '', name: '', pos: '', grade: '', bats: '' });
+  renderRoster();
+}
+function readRoster() {
+  const R = ui.rost, m = $('#modal');
+  if (!R) return;
+  const t = m.querySelector('#rsTeam'); if (t) R.team = t.value;
+  const o = m.querySelector('#rsOurs'); if (o) R.ours = o.checked;
+  const tx = m.querySelector('#riText'); if (tx) R.text = tx.value;
+  m.querySelectorAll('.rsRow[data-i]').forEach(row => {
+    const p = R.rows[Number(row.dataset.i)];
+    if (!p) return;
+    p.num = row.querySelector('[data-f=num]').value.trim();
+    p.name = row.querySelector('[data-f=name]').value.trim();
+    p.pos = row.querySelector('[data-f=pos]').value.trim().toUpperCase();
+    p.bats = row.querySelector('[data-f=bats]').value;
+  });
+}
+function renderRoster() {
+  const R = ui.rost;
+  if (R.view === 'import') {
+    const cur = getRoster(R.team);
+    const pv = R.preview;
+    let pvHtml = '';
+    if (pv) {
+      const isNew = p => !cur || !cur.players.some(x => norm(x.name) === norm(p.name));
+      const nNew = pv.filter(isNew).length;
+      pvHtml = `<div class="scanNote">Found <b>${pv.length} players</b>${cur ? ` · ${nNew} new, ${pv.length - nNew} already on the roster (number and position updated)` : ''}.</div>
+        <div class="rsPrev">${pv.map(p => `<div><b class="rn">${p.num ? '#' + esc(p.num) : ''}</b><span class="ell">${esc(p.name)}</span><span class="rtag">${esc([p.pos, p.grade].filter(Boolean).join(' · '))}</span>${isNew(p) && cur ? '<span class="subTag">NEW</span>' : ''}</div>`).join('')}</div>`;
+    }
+    openModal(`<div class="panel">
+      <div class="ph"><h2>Load roster from MaxPreps</h2><button class="btn sm ghost" data-a="rosterBack">Back</button></div>
+      <div class="pb">
+        <div><label class="f">Team</label><input class="inp" id="rsTeam" value="${esc(R.team)}" placeholder="Team name" autocapitalize="words" autocomplete="off" /></div>
+        <ol class="scanSteps">
+          <li>At home (needs internet): in Safari open <b>maxpreps.com</b>, find the team, tap <b>Roster</b>.</li>
+          <li>Press and hold on the first player's name, then drag the selection down past the last player. Selecting the whole page is fine too; the extra text is ignored.</li>
+          <li>Tap <b>Copy</b>. Come back, press and hold in the box below, tap <b>Paste</b>, then <b>Read roster</b>.</li>
+        </ol>
+        <textarea class="note" id="riText" style="min-height:${pv ? 90 : 200}px" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Paste the roster here. A typed list works too, one player per line:
+12 John Smith SS
+7 Luis Ortega CF">${esc(R.text)}</textarea>
+        ${pvHtml}
+      </div>
+      <div class="pf"><button class="btn ghost" data-a="rosterBack">Back</button><button class="btn ${pv ? '' : 'primary'}" data-a="rosterRead">Read roster</button>${pv && pv.length ? `<button class="btn primary" data-a="rosterImportSave">Save ${pv.length} players</button>` : ''}</div>
+    </div>`, true);
+    return;
+  }
+  const rows = R.rows.map((p, i) => `<div class="rsRow" data-i="${i}">
+      <input class="inp" data-f="num" placeholder="#" value="${esc(p.num)}" inputmode="numeric" autocomplete="off" />
+      <input class="inp" data-f="name" placeholder="Name" value="${esc(p.name)}" autocapitalize="words" autocomplete="off" autocorrect="off" />
+      <input class="inp" data-f="pos" placeholder="Pos" value="${esc(p.pos)}" autocapitalize="characters" autocomplete="off" />
+      <select class="inp" data-f="bats">${[['', 'Bats'], ['R', 'R'], ['L', 'L'], ['S', 'S']].map(([v, l]) => `<option value="${v}" ${p.bats === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <button class="btn sm ghost" data-a="rosterDelRow" data-i="${i}" aria-label="Remove player">✕</button>
+    </div>`).join('');
+  openModal(`<div class="panel">
+    <div class="ph"><h2>Roster</h2><button class="btn sm ghost" data-a="rosterBack">${R.back ? 'Back' : 'Close'}</button></div>
+    <div class="pb">
+      <div><label class="f">Team</label><input class="inp" id="rsTeam" value="${esc(R.team)}" placeholder="Team name" autocapitalize="words" autocomplete="off" /></div>
+      <label class="row small"><input type="checkbox" id="rsOurs" ${R.ours ? 'checked' : ''} style="width:22px;height:22px" /> This is <b>our team</b> (its pitchers show up as one-tap choices for our pitcher)</label>
+      <div class="row"><button class="btn sm" data-a="rosterToImport">⬇ Load from MaxPreps</button><button class="btn sm" data-a="rosterAddRow">+ Add player</button></div>
+      <div class="rsRow rsHead muted small"><span>#</span><span>Name</span><span>Pos</span><span>Bats</span><span></span></div>
+      <div class="list">${rows || '<div class="muted small">No players yet.</div>'}</div>
+    </div>
+    <div class="pf">${R.orig ? '<button class="btn danger" data-a="rosterDelete" style="margin-right:auto">Delete roster</button>' : ''}<button class="btn ghost" data-a="rosterBack">Cancel</button><button class="btn primary" data-a="rosterSave">Save roster</button></div>
+  </div>`, true);
+}
+function rosterDone(team) {
+  const R = ui.rost;
+  ui.rost = null;
+  if (R && R.back && ui.setup) {
+    if (team && (!ui.setup.opponent.trim() || norm(ui.setup.opponent) === norm(R.orig) || norm(ui.setup.opponent) === norm(team))) ui.setup.opponent = team;
+    renderSetup();
+  } else { closeModal(); render(); }
+}
+function saveRosterEdits() {
+  readRoster();
+  const R = ui.rost;
+  const team = R.team.trim();
+  if (!team) { toast('Enter the team name'); return; }
+  const players = R.rows.filter(p => p.name).map(p => ({ id: p.id || uid('r'), num: p.num, name: p.name, pos: p.pos, grade: p.grade || '', bats: p.bats || '' }));
+  // renamed players: update the open lineup builder too
+  const before = getRoster(R.orig || team);
+  if (before && ui.setup) for (const p of players) {
+    const o = before.players.find(x => x.id === p.id);
+    if (!o) continue;
+    for (const r of ui.setup.rows) if (r.name && norm(r.name) === norm(o.name)) { r.name = p.name; if (p.num) r.num = p.num; }
+  }
+  if (R.orig && norm(R.orig) !== norm(team)) { delete rosters[norm(R.orig)]; if (settings.ourTeam === norm(R.orig)) settings.ourTeam = ''; }
+  putRoster(teamSpelling(team) === team ? team : team, players);
+  if (R.ours) settings.ourTeam = norm(team);
+  else if (settings.ourTeam === norm(team)) settings.ourTeam = '';
+  saveSettings();
+  toast(`Roster saved: ${team}, ${players.length} players`);
+  rosterDone(team);
+}
+
 function openPitcher() {
   const g = game;
   const all = [...new Set(allGames().flatMap(x => x.pitchers.map(p => p.name)))];
@@ -825,6 +1057,7 @@ function openPitcher() {
     <div class="ph"><h2>Our pitcher</h2><button class="btn sm ghost" data-a="closeModal">Close</button></div>
     <div class="pb">
       <div class="list">${list}</div>
+      ${(() => { const have = new Set(g.pitchers.map(p => norm(p.name))); const ch = ourPitcherNames().filter(n => !have.has(norm(n))); return ch.length ? `<div class="chips">${ch.map(n => `<button class="btn sm" data-a="pitcherChip" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''; })()}
       <div><label class="f">New pitcher</label>
         <div class="row" style="flex-wrap:nowrap"><input class="inp" id="newPitcher" list="pList2" placeholder="Name" autocapitalize="words" autocomplete="off" />
         <button class="btn primary" data-a="addPitcher">Bring in</button></div>
@@ -945,19 +1178,103 @@ const actions = {
   },
   newGame() { openSetup('new'); },
   editGame() { if (game) openSetup('edit'); },
-  slotPlus() { readSetup(); if (ui.setup.rows.length < 12) ui.setup.rows.push({ hid: null, name: '', num: '', pos: '', bats: 'R' }); renderSetup(); },
+  slotPlus() { readSetup(); const st = ui.setup; if (st.rows.length < 12) { st.rows.push(EMPTY_ROW()); st.sel = st.rows.length - 1; } renderSetup(); },
+  slotMinus() {
+    readSetup(); const st = ui.setup;
+    if (st.rows.length <= 1) return;
+    const last = st.rows[st.rows.length - 1];
+    if (last.name && !confirm(`Take ${last.name} out of the last spot?`)) return;
+    st.rows.pop(); if (st.sel >= st.rows.length) st.sel = null; renderSetup();
+  },
+  selSlot(d) { readSetup(); const st = ui.setup, i = Number(d.i); st.sel = st.sel === i ? null : i; st.posFor = null; renderSetup(); },
+  pickPlayer(d) { const st = ui.setup; if (!st || !st.list) return; placePlayer(st.list[Number(d.k)], st.sel); },
+  posPick(d) { readSetup(); const st = ui.setup, i = Number(d.i); st.posFor = st.posFor === i ? null : i; renderSetup(); },
+  setPos(d) {
+    readSetup();
+    const st = ui.setup, i = Number(d.i), v = d.v, r = st.rows[i];
+    // a fielding position can only be held by one player: the other one gets this player's old position
+    if (FIELD_POS.includes(v)) st.rows.forEach((x, j) => { if (j !== i && x.pos === v) x.pos = r.pos && FIELD_POS.includes(r.pos) ? r.pos : ''; });
+    r.pos = v;
+    // move straight on to the next player who still needs a position
+    let nx = -1;
+    for (let k = 1; k < st.rows.length; k++) { const j = (i + k) % st.rows.length; if (st.rows[j].name && !st.rows[j].pos) { nx = j; break; } }
+    st.posFor = nx >= 0 ? nx : null;
+    renderSetup();
+  },
+  batCycle(d) { readSetup(); const r = ui.setup.rows[Number(d.i)]; r.bats = { R: 'L', L: 'S', S: 'R' }[r.bats] || 'R'; renderSetup(); },
+  slotClear(d) {
+    readSetup(); const st = ui.setup, i = Number(d.i), old = st.rows[i];
+    const row = EMPTY_ROW();
+    row.pos = old.pos;
+    if (st.mode === 'edit') { if (old.hid && old.name) row.oldHid = old.hid; else if (old.hid) row.hid = old.hid; else if (old.oldHid) row.oldHid = old.oldHid; }
+    st.rows[i] = row; st.sel = i; st.posFor = null; renderSetup();
+  },
+  pickTeam(d) { readSetup(); ui.setup.opponent = d.v; ui.setup.sel = nextEmpty(ui.setup.rows, 0); renderSetup(); },
+  pickPitcher(d) { readSetup(); ui.setup.pitcher = d.v; renderSetup(); },
+  addPlayer() {
+    readSetup();
+    const st = ui.setup;
+    const num = ($('#apNum').value || '').replace(/[^0-9]/g, '').slice(0, 3);
+    const name = titleCaseIfCaps(($('#apName').value || '').trim().replace(/\s+/g, ' '));
+    if (!st.opponent.trim()) { toast('Enter the opponent first'); return; }
+    if (!name) { toast('Type the player’s name'); $('#apName').focus(); return; }
+    st.opponent = teamSpelling(st.opponent);
+    mergeRoster(st.opponent, [{ name, num }]);
+    st.focus = '#apNum';
+    placePlayer({ name, num, bats: '' }, st.sel);
+  },
+  rosterImport() { readSetup(); if (!ui.setup.opponent.trim()) { toast('Enter the opponent first'); return; } ui.setup.opponent = teamSpelling(ui.setup.opponent); openRoster(ui.setup.opponent, 'import', true); },
+  rosterEdit() { readSetup(); if (!ui.setup.opponent.trim()) { toast('Enter the opponent first'); return; } ui.setup.opponent = teamSpelling(ui.setup.opponent); openRoster(ui.setup.opponent, 'edit', true); },
+  rosterOpen(d) { openRoster(d.t, 'edit', false); },
+  rosterNew() { openRoster('', 'import', false); },
+  rosterBack() {
+    const R = ui.rost;
+    if (R && R.view === 'import' && R.fromEdit) { readRoster(); R.view = 'edit'; R.preview = null; renderRoster(); return; }
+    rosterDone(null);
+  },
+  rosterToImport() { readRoster(); ui.rost.view = 'import'; ui.rost.fromEdit = true; renderRoster(); },
+  rosterRead() {
+    readRoster();
+    const R = ui.rost;
+    const list = parseRosterText(R.text);
+    if (!list.length) { toast('No players found. Copy the roster table and paste it again.'); return; }
+    R.preview = list;
+    renderRoster();
+  },
+  rosterImportSave() {
+    readRoster();
+    const R = ui.rost;
+    const team = R.team.trim();
+    if (!team) { toast('Enter the team name'); return; }
+    const res = mergeRoster(teamSpelling(team), R.preview || []);
+    toast(`Roster saved for ${teamSpelling(team)}: ${res.added} added${res.updated ? `, ${res.updated} updated` : ''}`);
+    if (R.fromEdit) { const back = R.back; openRoster(team, 'edit', back); return; }
+    if (!R.back) { openRoster(team, 'edit', false); return; }
+    rosterDone(teamSpelling(team));
+  },
+  rosterAddRow() { readRoster(); ui.rost.rows.push({ id: uid('r'), num: '', name: '', pos: '', grade: '', bats: '' }); renderRoster(); const ins = $('#modal').querySelectorAll('.rsRow[data-i] [data-f=num]'); if (ins.length) ins[ins.length - 1].focus(); },
+  rosterDelRow(d) { readRoster(); ui.rost.rows.splice(Number(d.i), 1); renderRoster(); },
+  rosterSave() { saveRosterEdits(); },
+  rosterDelete() {
+    const R = ui.rost;
+    if (!R || !R.orig) return;
+    if (!confirm(`Delete the ${R.orig} roster? Games and stats are not affected.`)) return;
+    delete rosters[norm(R.orig)]; saveRosters();
+    if (settings.ourTeam === norm(R.orig)) { settings.ourTeam = ''; saveSettings(); }
+    toast('Roster deleted');
+    rosterDone(null);
+  },
+  pitcherChip(d) { const el = $('#newPitcher'); if (el) { el.value = d.v; actions.addPitcher(); } },
   scanLineup() { readSetup(); renderScan(); },
   scanBack() { const t = $('#scanText'); if (t) ui.setup.scanText = t.value; renderSetup(); },
   readLineup() { readLineup(); },
-  quickFill() { quickFill(); },
-  slotMinus() { readSetup(); if (ui.setup.rows.length > 1) ui.setup.rows.pop(); renderSetup(); },
-  subIn(d) { readSetup(); const r = ui.setup.rows[Number(d.i)]; if (r.hid) r.oldHid = r.hid; r.hid = null; r.name = ''; r.num = ''; renderSetup(); const el = $('#modal').querySelectorAll('[data-f=name]')[Number(d.i)]; if (el) el.focus(); },
   copyLineup() {
     readSetup();
     const prev = previousLineup(ui.setup.opponent);
     if (!prev) { toast(ui.setup.opponent ? 'No earlier game vs ' + ui.setup.opponent : 'Enter the opponent first'); return; }
     ui.setup.rows = prev.order.map(id => { const h = hitter(prev, id); return { hid: null, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', pos: h.pos || '', bats: h.bats || 'R' }; });
     ui.setup.scanNote = '';
+    ui.setup.sel = null;
     renderSetup();
     toast('Copied lineup from ' + fmtDate(prev.date));
   },
@@ -1023,10 +1340,13 @@ const changes = {
   teamPScope(v) { ui.teams.pscope = v; render(); },
   teamTScope(v) { ui.teams.tscope = v; render(); },
   teamHScope(v) { ui.teams.hscope = v; render(); },
-  exportScope(v) { ui.exportScope = v; }
+  exportScope(v) { ui.exportScope = v; },
+  setupOpp(v) { if (!ui.setup) return; readSetup(); ui.setup.opponent = teamSpelling(v); if (ui.setup.sel == null) ui.setup.sel = nextEmpty(ui.setup.rows, 0); renderSetup(); }
 };
 
+let suppressClick = false;   // set right after a drag so the drop isn't also read as a tap
 document.addEventListener('click', e => {
+  if (suppressClick) { e.preventDefault(); e.stopPropagation(); return; }
   const el = e.target.closest('[data-a]');
   if (!el) return;
   const fn = actions[el.dataset.a];
@@ -1082,6 +1402,60 @@ document.addEventListener('input', e => {
   }
 });
 document.addEventListener('focusout', e => { if (e.target.dataset && e.target.dataset.note) { clearTimeout(noteTimer); saveNotes(); if (ui.tab === 'chart' && $('#modal').hidden) render(); } });
+
+// Enter in the lineup builder's "add a player" boxes
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !ui.setup) return;
+  if (e.target.id === 'apNum') { e.preventDefault(); const n = $('#apName'); if (n) n.focus(); }
+  else if (e.target.id === 'apName') { e.preventDefault(); actions.addPlayer(); }
+  else if (e.target.id === 'suOpp') { e.preventDefault(); e.target.blur(); }
+});
+
+// Drag and drop in the lineup builder: a roster player onto a spot, or a spot (by its ≡ handle) to a new place.
+// Built on pointer events so it works with a finger on the iPad. A mostly-vertical move on the roster scrolls.
+let drag = null;
+document.addEventListener('pointerdown', e => {
+  const h = e.target.closest && e.target.closest('[data-drag]');
+  if (!h || !ui.setup || $('#modal').hidden) return;
+  drag = { type: h.dataset.drag, i: Number(h.dataset.i), k: Number(h.dataset.k), x: e.clientX, y: e.clientY, id: e.pointerId, el: h.dataset.drag === 'slot' ? h.closest('.bslot') : h, on: false, over: null };
+});
+document.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.on) {
+    if (Math.hypot(dx, dy) < 10) return;
+    if (drag.type === 'player' && Math.abs(dy) > Math.abs(dx) * 1.2) { drag = null; return; }   // scrolling the roster
+    drag.on = true;
+    const r = drag.el.getBoundingClientRect();
+    const g = drag.el.cloneNode(true);
+    g.classList.add('dragGhost'); g.removeAttribute('data-a'); g.style.width = Math.min(r.width, 320) + 'px';
+    document.body.appendChild(g);
+    drag.ghost = g; drag.ox = Math.min(e.clientX - r.left, 40); drag.oy = e.clientY - r.top;
+    drag.el.classList.add('dragging');
+  }
+  e.preventDefault();
+  drag.ghost.style.transform = `translate(${e.clientX - drag.ox}px, ${e.clientY - drag.oy}px)`;
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  const slot = under && under.closest && under.closest('[data-slot]');
+  document.querySelectorAll('.bslot.over').forEach(x => { if (x !== slot) x.classList.remove('over'); });
+  if (slot) slot.classList.add('over');
+  drag.over = slot ? Number(slot.dataset.slot) : null;
+}, { passive: false });
+document.addEventListener('touchmove', e => { if (drag && drag.on) e.preventDefault(); }, { passive: false });
+function endDrag(cancel) {
+  const d = drag;
+  drag = null;
+  if (!d || !d.on) return;
+  if (d.ghost) d.ghost.remove();
+  d.el.classList.remove('dragging');
+  document.querySelectorAll('.bslot.over').forEach(x => x.classList.remove('over'));
+  suppressClick = true; setTimeout(() => { suppressClick = false; }, 400);
+  if (cancel || d.over == null || !ui.setup) return;
+  if (d.type === 'player') placePlayer(ui.setup.list[d.k], d.over);
+  else moveSlot(d.i, d.over);
+}
+document.addEventListener('pointerup', e => { if (drag && e.pointerId === drag.id) endDrag(false); });
+document.addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) endDrag(true); });
 
 $('#restoreInput').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) restoreFromFile(f); });
 
