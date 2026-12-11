@@ -666,11 +666,11 @@ function renderScan() {
     <div class="ph"><h2>Scan lineup card</h2><button class="btn sm ghost" data-a="scanBack">Back</button></div>
     <div class="pb">
       <ol class="scanSteps">
-        <li>Tap in the box below, then tap <b>Scan Text</b> (the icon of a page in a frame) in the bar that pops up or above the keyboard.</li>
-        <li>Point the camera at the lineup card so every name is inside the frame, then tap <b>Insert</b>.</li>
-        <li>Tap <b>Read lineup</b>. You'll get the lineup back to check before you save.</li>
+        <li>Take a photo of the whole card with the <b>Camera</b> app.</li>
+        <li>Open the photo, tap the <b>Live Text</b> button (bottom corner), then <b>Copy All</b>.</li>
+        <li>Come back here, press and hold in the box below, tap <b>Paste</b>, then <b>Read lineup</b>.</li>
       </ol>
-      <p class="muted small" style="margin:0">No Scan Text button? Take a photo with the Camera app, open it, tap the <b>Live Text</b> button (bottom corner), then <b>Copy All</b>, and paste it here. Typing the names works too, one hitter per line.</p>
+      <p class="muted small" style="margin:0">Names come through in batting order. Jersey numbers and positions are filled in when the text keeps each row together, or from earlier games vs this team; otherwise type them in. Typing one hitter per line works too.</p>
       <textarea class="note" id="scanText" style="min-height:220px" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="1  12  Tyler Brooks  SS
 2  7  Luis Ortega  CF
 …">${esc(st.scanText || '')}</textarea>

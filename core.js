@@ -2,7 +2,7 @@
    Loaded first; the other scripts share these top-level names. */
 'use strict';
 
-const VERSION = '2.3.1';
+const VERSION = '2.3.2';
 const K = {
   settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes',
   game: id => 'ds2.game.' + id
@@ -468,7 +468,7 @@ function asPos(tok) {
   const f = POS_FIX[t];
   return f && POSITIONS.includes(f) ? f : null;
 }
-const LINEUP_STOP = /^(subs?|substitutes?|reserves?|bench|available|extras?|pitchers?\b.*available|coach(es)?)\b/i;
+const LINEUP_STOP = /^(subs?|substitutes?|reserves?|bench|available|extras?|additional|alternates?|roster|pitchers?\b.*available|coach(es)?)\b/i;
 const LINEUP_HEADER = /^(line\s*-?up|batting\s+order|starters?|order|no\.?|#|name|player|pos(ition)?|bats?|team|date|home|visitors?|vs\.?|opponent|jersey|starting)$/i;
 function titleCase(s) {
   return s.toLowerCase().replace(/(^|[\s'\-])([a-z])/g, (m, a, b) => a + b.toUpperCase()).replace(/\bMc([a-z])/g, (m, c) => 'Mc' + c.toUpperCase());
@@ -560,6 +560,7 @@ function parseLineupText(text, roster) {
     if (LINEUP_HEADER.test(l.replace(/[:.]$/, ''))) continue;
     if (/\b(line\s*-?\s*up|roster|batting order|lineup card)\b/i.test(l)) continue;   // card titles
     if (/^(name|player)\b.*\b(pos|position|no|#)\b/i.test(l)) continue;   // a header row like "No Name Pos"
+    if (/player'?s?\s*(#|name)|^(opponent|date|coach|game|location|field|umpire)\s*:|\b(season|baseball|softball|varsity|jv|high school|academy|tournament|invitational)\b/i.test(l)) continue;   // card headings and titles
     parsed.push(parseLineupLine(l));
   }
   let rows = parsed.filter(p => p.name);
@@ -574,7 +575,13 @@ function parseLineupText(text, roster) {
   const lonePos = parsed.filter(p => !p.name && p.pos && !p.nums.length).map(p => p.pos);
   if (rows.filter(r => r.pos).length < rows.length / 2 && lonePos.length >= rows.length * 0.6) rows.forEach((r, i) => { if (!r.pos && lonePos[i]) r.pos = lonePos[i]; });
   const loneNums = parsed.filter(p => !p.name && !p.pos && p.nums.length === 1).map(p => p.nums[0].v);
-  if (rows.filter(r => r.nums.length).length < rows.length / 2 && loneNums.length >= rows.length * 0.6) {
+  // Only trust a column of numbers if it came through as one unbroken block; when Live Text mixes
+  // numbers in between names we can't tell jerseys from positions, so names are kept and numbers left blank.
+  const isLone = p => !p.name && !p.pos && p.nums.length === 1;
+  const firstLone = parsed.findIndex(isLone);
+  let lastLone = -1; parsed.forEach((p, i) => { if (isLone(p)) lastLone = i; });
+  const numBlock = firstLone >= 0 && parsed.slice(firstLone, lastLone + 1).every(isLone);
+  if (numBlock && rows.filter(r => r.nums.length).length < rows.length / 2 && loneNums.length >= rows.length * 0.6) {
     let list = loneNums;
     // if the batting order 1..n is in there too, drop it
     const seqAt = list.findIndex((v, i) => list.slice(i, i + rows.length).every((x, j) => Number(x) === j + 1));
@@ -603,4 +610,33 @@ function parseLineupText(text, roster) {
     return { name: k.name, num: r.num || k.num || '', pos: r.pos || k.pos || '', bats: r.bats || k.bats || 'R', matched: true, read: r.name };
   });
   return out.slice(0, 12);
+}
+
+// Rebuild the card's rows from words with positions on the photo (from a text reader that gives
+// boxes). Finds how much the photo is tilted, then groups words that sit on the same line, left to right.
+// items: [{ t, x0, x1, y0, y1 }] in pixels, y downward. Returns text, one card row per line.
+function linesFromBoxes(items) {
+  const it = items.filter(w => w && String(w.t).trim()).map(w => ({ t: String(w.t).trim(), x0: w.x0, x1: w.x1, xc: (w.x0 + w.x1) / 2, yc: (w.y0 + w.y1) / 2, h: Math.max(1, w.y1 - w.y0) }));
+  if (!it.length) return '';
+  const hs = it.map(w => w.h).sort((a, b) => a - b);
+  const h = hs[Math.floor(hs.length / 2)];
+  let best = 0, bestScore = -1;
+  for (let deg = -12; deg <= 12; deg += 0.25) {
+    const s = Math.tan(deg * Math.PI / 180);
+    const ys = it.map(w => w.yc - w.xc * s);
+    let score = 0;
+    for (let i = 0; i < it.length; i++) for (let j = i + 1; j < it.length; j++) {
+      if (Math.abs(ys[i] - ys[j]) < h * 0.35 && (it[i].x1 < it[j].x0 || it[j].x1 < it[i].x0)) score++;
+    }
+    if (score > bestScore || (score === bestScore && Math.abs(deg) < Math.abs(best))) { bestScore = score; best = deg; }
+  }
+  const s = Math.tan(best * Math.PI / 180);
+  const sorted = it.map(w => Object.assign(w, { yr: w.yc - w.xc * s })).sort((a, b) => a.yr - b.yr);
+  const rows = [];
+  for (const w of sorted) {
+    const r = rows[rows.length - 1];
+    if (r && Math.abs(w.yr - r.y) < h * 0.5) { r.ws.push(w); r.y = r.ws.reduce((n, x) => n + x.yr, 0) / r.ws.length; }
+    else rows.push({ y: w.yr, ws: [w] });
+  }
+  return rows.map(r => r.ws.sort((a, b) => a.x0 - b.x0).map(w => w.t).join('  ')).join('\n');
 }
