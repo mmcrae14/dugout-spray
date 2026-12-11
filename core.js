@@ -2,7 +2,7 @@
    Loaded first; the other scripts share these top-level names. */
 'use strict';
 
-const VERSION = '2.3.2';
+const VERSION = '2.3.3';
 const K = {
   settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes',
   game: id => 'ds2.game.' + id
@@ -610,33 +610,4 @@ function parseLineupText(text, roster) {
     return { name: k.name, num: r.num || k.num || '', pos: r.pos || k.pos || '', bats: r.bats || k.bats || 'R', matched: true, read: r.name };
   });
   return out.slice(0, 12);
-}
-
-// Rebuild the card's rows from words with positions on the photo (from a text reader that gives
-// boxes). Finds how much the photo is tilted, then groups words that sit on the same line, left to right.
-// items: [{ t, x0, x1, y0, y1 }] in pixels, y downward. Returns text, one card row per line.
-function linesFromBoxes(items) {
-  const it = items.filter(w => w && String(w.t).trim()).map(w => ({ t: String(w.t).trim(), x0: w.x0, x1: w.x1, xc: (w.x0 + w.x1) / 2, yc: (w.y0 + w.y1) / 2, h: Math.max(1, w.y1 - w.y0) }));
-  if (!it.length) return '';
-  const hs = it.map(w => w.h).sort((a, b) => a - b);
-  const h = hs[Math.floor(hs.length / 2)];
-  let best = 0, bestScore = -1;
-  for (let deg = -12; deg <= 12; deg += 0.25) {
-    const s = Math.tan(deg * Math.PI / 180);
-    const ys = it.map(w => w.yc - w.xc * s);
-    let score = 0;
-    for (let i = 0; i < it.length; i++) for (let j = i + 1; j < it.length; j++) {
-      if (Math.abs(ys[i] - ys[j]) < h * 0.35 && (it[i].x1 < it[j].x0 || it[j].x1 < it[i].x0)) score++;
-    }
-    if (score > bestScore || (score === bestScore && Math.abs(deg) < Math.abs(best))) { bestScore = score; best = deg; }
-  }
-  const s = Math.tan(best * Math.PI / 180);
-  const sorted = it.map(w => Object.assign(w, { yr: w.yc - w.xc * s })).sort((a, b) => a.yr - b.yr);
-  const rows = [];
-  for (const w of sorted) {
-    const r = rows[rows.length - 1];
-    if (r && Math.abs(w.yr - r.y) < h * 0.5) { r.ws.push(w); r.y = r.ws.reduce((n, x) => n + x.yr, 0) / r.ws.length; }
-    else rows.push({ y: w.yr, ws: [w] });
-  }
-  return rows.map(r => r.ws.sort((a, b) => a.x0 - b.x0).map(w => w.t).join('  ')).join('\n');
 }
