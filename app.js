@@ -4,13 +4,12 @@
 
 /* ---------------- UI state ---------------- */
 const ui = {
-  tab: 'chart',
+  tab: 'home',              // 'home' | 'chart' (Game day) | 'scout' (opponents) | 'pitchers' | 'data' (rosters & data)
   code: null, res: null,   // a pitch is logged once both are picked (either order)
   flow: null,              // ball-in-play flow: { abId, stage: 'field'|'contact', spray, contact }
-  leftView: 'spray',       // chart screen left panel: 'spray' | 'scout' (this hitter) | 'pitcher' | 'team'
+  leftView: 'spray',       // Game day left panel: 'spray' | 'scout' (this hitter) | 'pitcher' (today) | 'team' (today)
   showPast: false,
-  scoutScope: { pitcher: 'game', team: 'opp' },
-  teams: { sel: null, pscope: 'all', tscope: 'all', hscope: 'all', hand: 'all' },
+  teams: { osel: null, psel: null, pscope: 'all', tscope: 'all', hscope: 'all', hand: 'all' },   // osel: Scout opponents page, psel: Our pitchers page
   exportScope: 'game',
   setup: null
 };
@@ -124,13 +123,15 @@ function finishInPlay(result) {
 /* ---------------- rendering ---------------- */
 function render() {
   document.documentElement.dataset.theme = settings.sun ? 'sun' : 'night';
-  $('#top').innerHTML = renderTop();
+  $('#top').hidden = ui.tab === 'home';
+  $('#top').innerHTML = ui.tab === 'home' ? '' : renderTop();
   const main = $('#main');
   const keep = {};
   main.querySelectorAll('[data-keep]').forEach(el => { keep[el.dataset.keep] = [el.scrollTop, el.scrollLeft]; });
   let html = '';
-  if (ui.tab === 'chart') html = renderChart();
-  else if (ui.tab === 'teams') html = renderTeams();
+  if (ui.tab === 'home') html = renderHome();
+  else if (ui.tab === 'chart') html = renderChart();
+  else if (ui.tab === 'scout' || ui.tab === 'pitchers') html = renderTeams(ui.tab);
   else html = renderGames();
   main.innerHTML = html;
   main.querySelectorAll('[data-keep]').forEach(el => {
@@ -140,18 +141,20 @@ function render() {
 }
 
 function renderTop() {
-  const tabs = [['chart', 'Chart'], ['teams', 'Teams'], ['games', 'Games']];
-  const tabHTML = `<div class="seg tabs">${tabs.map(([k, l]) => `<button class="${ui.tab === k ? 'on' : ''}" data-a="tab" data-v="${k}">${l}</button>`).join('')}</div>`;
+  const home = `<button class="btn sm homeBtn" data-a="home" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7M6 10v10h12V10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Home</button>`;
   const upd = updateAvailable ? `<button class="btn sm primary" data-a="updateApp" title="A newer version of the app is available">⬆ Update</button>` : '';
   const backup = upd + (needsBackup()
     ? `<button class="btn sm ghost" data-a="backup" title="Back up all games to Google Drive"><span class="backupDot">●</span> Back up</button>`
     : '');
-  if (!game) return `<div class="brand">Dugout Spray</div><div class="spacer"></div>${backup}${tabHTML}`;
+  if (ui.tab !== 'chart' || !game) {
+    const live = game && !game.endedAt && ui.tab !== 'chart' ? `<button class="btn sm" data-a="tab" data-v="chart">▶ Back to game</button>` : '';
+    return `${home}<div class="secName">${esc(SECTIONS[ui.tab] || '')}</div><div class="spacer"></div>${backup}${live}`;
+  }
   const g = game;
   const pc = g.atBats.reduce((n, ab) => n + ab.pitches.filter(p => p.pid === g.pitcherId).length, 0);
   const outs = [0, 1, 2].map(i => `<i class="${i < g.outs ? 'on' : ''}"></i>`).join('');
   return `
-    <div class="brand">Dugout Spray</div>
+    ${home}
     <button class="btn sm gameBtn" data-a="editGame"><span class="ell">vs ${esc(g.opponent)} · ${esc(fmtDate(g.date))}</span></button>
     <div class="innBox">
       <button class="btn sm ghost" data-a="inning" data-d="-1" aria-label="Previous inning">‹</button>
@@ -162,8 +165,92 @@ function renderTop() {
     <button class="btn sm" data-a="pitcher"><span class="ell" style="max-width:150px">P: ${esc(pitcherName(g, g.pitcherId))}</span> <span class="muted">${pc}</span></button>
     <button class="btn sm" data-a="undo" ${undoStack.length ? '' : 'disabled'}>↶ Undo</button>
     <div class="spacer"></div>
-    ${backup}
-    ${tabHTML}`;
+    ${backup}`;
+}
+
+/* ---------------- Home ---------------- */
+const SECTIONS = { chart: 'Game day', scout: 'Scout opponents', pitchers: 'Our pitchers', data: 'Rosters & data' };
+const ICONS = {
+  scout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>',
+  pitchers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>',
+  data: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>'
+};
+function homeGameHTML() {
+  const g = game;
+  const field = `<svg class="hField" viewBox="0 0 200 200" aria-hidden="true"><path d="M100 190 L10 100 A127 127 0 0 1 190 100 Z" fill="var(--accent)"/><path d="M100 170 L60 130 L100 90 L140 130 Z" fill="var(--panel)"/></svg>`;
+  if (!g || g.endedAt) {
+    const last = sortGames(index)[0];
+    return `<section class="hHero">${field}
+      <div class="hStack">
+        <div class="hLive muted">GAME DAY</div>
+        <h1>${index.length ? 'Ready for the next one' : 'Chart your first game'}</h1>
+        <div class="hSit">${last ? `Last game: vs ${esc(last.opponent)}, ${esc(fmtDate(last.date))}${last.endedAt ? ' · final' : ''}` : 'Load the opponent’s roster first, then start the game.'}</div>
+      </div>
+      <div class="hGo">
+        <button class="btn primary big" data-a="newGame">Start a new game</button>
+        ${g ? `<button class="hAlt" data-a="tab" data-v="chart">Open the last game</button>` : ''}
+      </div>
+    </section>`;
+  }
+  const bid = curBid(g);
+  const h = hitter(g, bid);
+  const ab = openAB(g, bid);
+  const [b, s] = ab ? countAfter(ab) : [0, 0];
+  const { abs, pitches } = collect([g]);
+  const P = pitcherSummary(pitches.filter(x => x.pkey === norm(pitcherName(g, g.pitcherId))));
+  const S = hitterSummary(abs);
+  const n = g.order.length;
+  const due = [0, 1, 2].slice(0, n).map(k => hitter(g, g.order[(g.curSlot + k) % n]));
+  return `<section class="hHero">${field}
+    <div class="hStack">
+      <div class="hLive"><i></i>GAME IN PROGRESS</div>
+      <h1 class="ell">vs ${esc(g.opponent)}</h1>
+      <div class="hSit">${inningLabel(g.inning)} inning · ${h.num ? '#' + esc(h.num) + ' ' : ''}${esc(h.name)} up · ${b}-${s}</div>
+      <div class="hNums">
+        <div><b>${P.n}</b><span>Pitches</span></div>
+        <div><b>${pctStr(P.strikes, P.n)}</b><span>Strikes</span></div>
+        <div><b>${S.k}</b><span>K</span></div>
+        <div><b>${S.h}-for-${S.ab}</b><span>Them</span></div>
+      </div>
+      <div class="hDue"><div class="lab">DUE UP</div><div class="row2">${due.map(x => `<div class="p">${x.num ? `<em>#${esc(x.num)}</em>` : ''}${esc(shortName(x.name))}</div>`).join('')}</div></div>
+    </div>
+    <div class="hGo">
+      <button class="btn primary big" data-a="tab" data-v="chart">Resume game</button>
+      <div class="row hAlts"><button class="hAlt" data-a="endGame">Mark final &amp; back up</button><button class="hAlt" data-a="newGame">Start a different game</button></div>
+    </div>
+  </section>`;
+}
+function renderHome() {
+  const { opps, pitchers } = teamIndex();
+  const nR = Object.keys(rosters).length;
+  const sec = (k, color, sub) => `<button class="hSec" data-a="tab" data-v="${k}">
+      <span class="ic" style="color:${color};background:${color.replace('rgb(', 'rgba(').replace(')', ',0.15)')}">${ICONS[k]}</span>
+      <span class="tx"><span class="t">${esc(SECTIONS[k])}</span><span class="s">${sub}</span></span>
+      <span class="chev">›</span></button>`;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  setTimeout(updateOfflineStatus, 0);
+  return `<div class="homeWrap" data-keep="home"><div class="home">
+    <div class="hTop">
+      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><rect x="8" y="8" width="24" height="24" rx="3" transform="rotate(45 20 20)" fill="none" stroke="var(--accent)" stroke-width="3"/><circle cx="20" cy="20" r="3.2" fill="var(--accent)"/></svg>
+      <div class="name">Dugout Spray</div>
+      <div class="date">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))}</div>
+    </div>
+    <div class="hGrid">
+      ${homeGameHTML()}
+      <div class="hSecs">
+        ${sec('scout', 'rgb(96,165,250)', `Game plans · ${plural(opps.length, 'team')} charted`)}
+        ${sec('pitchers', 'rgb(34,197,94)', `Mix, results, reports · ${plural(pitchers.length, 'pitcher')}`)}
+        ${sec('data', 'rgb(192,132,252)', `${plural(nR, 'roster')} · ${plural(index.length, 'saved game')} · backup`)}
+      </div>
+    </div>
+    <div class="hFoot">
+      <span id="homeOffline"></span>
+      <span>${needsBackup() ? `<button class="hAlt warn" data-a="backup">● Back up now</button>${settings.lastBackupAt ? ` · last ${esc(fmtWhen(settings.lastBackupAt))}` : ''}` : settings.lastBackupAt ? `Backed up ${esc(fmtWhen(settings.lastBackupAt))}` : 'Nothing to back up yet'}</span>
+      <span>v${VERSION}</span>
+      ${updateAvailable ? `<button class="btn sm primary" data-a="updateApp">⬆ Update to ${esc(updateAvailable)}</button>` : ''}
+    </div>
+    ${installTipHTML()}
+  </div></div>`;
 }
 
 function noGameHTML(extra) {
@@ -171,7 +258,7 @@ function noGameHTML(extra) {
     <h2>No game open</h2>
     <p>${extra || 'Start a game to chart pitches and spray.'}</p>
     <button class="btn primary" data-a="newGame">Start a new game</button>
-    ${index.length ? `<p class="muted small" style="margin-top:14px">Or open a saved game from the Games tab.</p>` : ''}
+    ${index.length ? `<p class="muted small" style="margin-top:14px">Or open a saved game from <b>Rosters &amp; data</b>.</p>` : ''}
   </div>${installTipHTML()}</div>`;
 }
 function installTipHTML() {
@@ -367,7 +454,7 @@ function renderGames() {
         <div class="o ell">vs ${esc(s.opponent)}</div>
         <div class="muted small">${esc(fmtDate(s.date))} · ${s.abs} at-bats · ${s.pitches} pitches${s.endedAt ? ' · final' : ''}${loadGame(s.id) ? '' : ' · <span class="backupDot">damaged, can\'t open — restore it from a backup</span>'}</div>
       </div>
-      ${game && game.id === s.id || !loadGame(s.id) ? '' : `<button class="btn sm" data-a="openGame" data-id="${s.id}">Open</button>`}
+      ${game && game.id === s.id ? `<button class="btn sm" data-a="endGame">${game.endedAt ? 'Reopen' : 'Mark final'}</button>` : !loadGame(s.id) ? '' : `<button class="btn sm" data-a="openGame" data-id="${s.id}">Open</button>`}
       <button class="btn sm danger" data-a="deleteGame" data-id="${s.id}">Delete</button>
     </div>`).join('');
   const standalone = window.navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
@@ -376,15 +463,10 @@ function renderGames() {
   setTimeout(updatePersistStatus, 0);
   return `<div class="page" data-keep="games">
     <div class="card">
-      <h2>Game</h2>
-      <div class="row">
-        <button class="btn primary" data-a="newGame">New game</button>
-        ${game ? `<button class="btn" data-a="editGame">Edit lineup / subs</button>
-        <button class="btn" data-a="endGame">${game.endedAt ? 'Reopen game' : 'Mark final & back up'}</button>` : ''}
-      </div>
-      ${game ? `<div class="muted small">Open: vs ${esc(game.opponent)}, ${esc(fmtDate(game.date))}</div>` : ''}
-      <div class="row small"><span class="muted">Last backup: <b>${esc(fmtWhen(settings.lastBackupAt))}</b>${needsBackup() ? ' · <span class="backupDot">changes since then</span>' : ''}</span><button class="btn sm" data-a="backup">Back up now</button></div>
-      <p class="muted small" style="margin:0">Backups go to Google Drive: in the share sheet tap <b>Drive</b> (or <b>Save to Files → Google Drive</b>).</p>
+      <h2>Backup</h2>
+      <div class="row small"><span class="muted">Last backup: <b>${esc(fmtWhen(settings.lastBackupAt))}</b>${needsBackup() ? ' · <span class="backupDot">changes since then</span>' : ''}</span></div>
+      <div class="row"><button class="btn primary" data-a="backup">Back up now</button><button class="btn" data-a="restore">Restore from file</button></div>
+      <p class="muted small" style="margin:0">Back up: in the share sheet tap <b>Drive</b> (or <b>Save to Files → Google Drive</b>). Restore adds or updates games, rosters and notes from a backup file and never deletes anything; use it to copy everything onto a second iPad.</p>
     </div>
     <div class="card">
       <h2>Team rosters</h2>
@@ -401,7 +483,7 @@ function renderGames() {
         <select class="inp" style="max-width:380px" data-change="exportScope">${scopes.map(([k, l]) => `<option value="${esc(k)}" ${k === ui.exportScope ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <button class="btn primary" data-a="exportXlsx">Export spreadsheet</button>
       </div>
-      <p class="muted small" style="margin:0">One file for Google Sheets / Excel: games, pitchers, pitch mix by count, results by pitch, hitters, hitter vs each pitch, every at-bat and every pitch. For a printable scouting or pitcher report, open the team or pitcher in <b>Teams</b>.</p>
+      <p class="muted small" style="margin:0">One file for Google Sheets / Excel: games, pitchers, pitch mix by count, results by pitch, hitters, hitter vs each pitch, every at-bat and every pitch. For a printable report, open the team in <b>Scout opponents</b> or the pitcher in <b>Our pitchers</b>.</p>
     </div>
     <details class="card settingsBox" ${updateAvailable ? 'open' : ''}>
       <summary><h2>Settings & help</h2></summary>
@@ -419,11 +501,6 @@ function renderGames() {
           <div class="row"><button class="btn sm" data-a="checkUpdate">Check for update</button><button class="btn sm ${updateAvailable ? 'primary' : ''}" data-a="updateApp">Update app now</button></div>
         </div>
         <div class="card">
-          <h2>Restore from a backup</h2>
-          <p class="muted small" style="margin:0">Pick a backup file from Google Drive. It adds or updates games, rosters and notes; it never deletes anything. Use it to copy everything onto a second iPad.</p>
-          <div class="row"><button class="btn" data-a="restore">Restore from file</button></div>
-        </div>
-        <div class="card">
           <h2>Game-day checklist</h2>
           <div class="checklist">
             <div><b>Before</b><ul>
@@ -433,9 +510,10 @@ function renderGames() {
             <div><b>During</b><ul>
               <li>Tap <b>pitch + result</b> for every pitch. Wrong tap? <b>Undo</b>.</li>
               <li>Pitching change: tap <b>P:</b> in the top bar. Sub: <b>More… → Substitution</b>.</li>
-              <li>Coach asks something? <b>Hitter</b>, <b>Pitcher</b> or <b>Team</b> above the field.</li></ul></div>
+              <li>Coach asks something? <b>Hitter</b>, <b>Pitcher</b> or <b>Team</b> above the field.</li>
+              <li>Game plans and season numbers: <b>Home → Scout opponents</b> or <b>Our pitchers</b>.</li></ul></div>
             <div><b>After</b><ul>
-              <li><b>Mark final & back up</b>, then tap <b>Drive</b> in the share sheet.</li></ul></div>
+              <li><b>Home → Mark final &amp; back up</b>, then tap <b>Drive</b> in the share sheet.</li></ul></div>
             <div><b>Rules</b><ul>
               <li>Chart each game on <b>one iPad only</b>. Others get it with <b>Restore</b>.</li>
               <li>Never delete the Home Screen app without a fresh backup.</li></ul></div>
@@ -474,14 +552,16 @@ async function ensureOfflineCopy() {
       settings.offlineReadyFor = VERSION; saveSettings();
       toast('Saved on this iPad: the app now opens with no internet ✓');
     }
-    if (ui.tab === 'games') updateOfflineStatus();
+    updateOfflineStatus();
   } catch (e) { /* try again next time the app opens with internet */ }
 }
 function updateOfflineStatus() {
   const el = document.getElementById('offlineStatus');
-  if (!el) return;
+  const hm = document.getElementById('homeOffline');
+  if (!el && !hm) return;
   offlineReady().then(ok => {
-    el.innerHTML = ok ? 'Offline: <b>ready — opens with no internet ✓</b>'
+    if (hm) hm.innerHTML = ok ? '<span class="ok">✓ Ready offline</span>' : '<span class="backupDot">Not saved for offline yet</span>';
+    if (el) el.innerHTML = ok ? 'Offline: <b>ready — opens with no internet ✓</b>'
       : '<span class="backupDot">Offline: not ready yet. Keep the app open with internet for about 30 seconds.</span>';
   });
 }
@@ -834,7 +914,7 @@ function saveSetup() {
     saveGame(g);
     closeModal();
     ui.tab = 'chart';
-    ui.teams.sel = null;
+    ui.teams.osel = null;
     toast(`Game started vs ${g.opponent}`);
     requestPersist();
     render();
@@ -1269,7 +1349,7 @@ const actions = {
     index = index.filter(x => x.id !== d.id);
     lsSet(K.index, index);
     if (game && game.id === d.id) { const next = latestGameId(); setGame(next ? loadGame(next) : null); if (!game) lsDel(K.current); }
-    ui.teams.sel = null;
+    ui.teams.osel = ui.teams.psel = null;
     toast('Game deleted');
     render();
   },
@@ -1290,10 +1370,10 @@ const actions = {
   resetCodes() { settings.codes = DEFAULT_CODES.slice(); saveSettings(); render(); },
   toggleSun() { settings.sun = !settings.sun; saveSettings(); render(); },
   hideInstall() { settings.hideInstall = true; saveSettings(); render(); },
-  scoutScope(d) { ui.scoutScope[d.k] = d.v; render(); },
-  // Teams tab
-  teamSel(d) { ui.teams.sel = { t: d.t, k: d.k }; ui.teams.tscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
-  openHitter(d) { ui.tab = 'teams'; ui.teams.sel = { t: 'hitter', k: d.k, opp: d.opp }; ui.teams.hscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
+  home() { if (ui.flow) { toast('Finish or cancel the ball in play first'); return; } ui.tab = 'home'; render(); },
+  // Scout opponents / Our pitchers pages
+  teamSel(d) { if (d.t === 'pitcher') ui.teams.psel = { t: d.t, k: d.k }; else ui.teams.osel = { t: d.t, k: d.k }; ui.teams.tscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
+  openHitter(d) { ui.tab = 'scout'; ui.teams.osel = { t: 'hitter', k: d.k, opp: d.opp }; ui.teams.hscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
   teamHand(d) { ui.teams.hand = d.v; render(); }
 };
 // <select> changes
@@ -1449,6 +1529,9 @@ rebuildIndex();
   const cur = lsGet(K.current, null);
   const g = (cur && loadGame(cur)) || loadGame(latestGameId());
   setGame(g || null);
+  // A game in progress (not marked final, charted in the last 12 hours) opens straight to Game day.
+  const s = g && index.find(x => x.id === g.id);
+  if (g && !g.endedAt && s && Date.now() - (s.updatedAt || 0) < 12 * 3600 * 1000) ui.tab = 'chart';
 }
 render();
 
@@ -1506,7 +1589,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !isL
       settings.offlineReadyFor = VERSION; saveSettings();
       toast('Saved on this iPad: the app now opens with no internet ✓');
     }
-    if (ui.tab === 'games') updateOfflineStatus();
+    updateOfflineStatus();
   });
   navigator.serviceWorker.addEventListener('controllerchange', () => setTimeout(announceOffline, 500));
   navigator.serviceWorker.ready.then(() => setTimeout(announceOffline, 1000));

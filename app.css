@@ -104,7 +104,6 @@ button { font: inherit; color: inherit; touch-action: manipulation; cursor: poin
   display: flex; align-items: center; gap: 8px; padding: 8px 10px;
   border-bottom: 1px solid var(--line); background: var(--panel); min-width: 0;
 }
-.brand { font-weight: 800; letter-spacing: 0.2px; flex: none; }
 .gameBtn { max-width: 220px; justify-content: flex-start; }
 .gameBtn .ell { display: block; }
 .innBox { display: inline-flex; align-items: center; gap: 2px; flex: none; }
@@ -113,16 +112,12 @@ button { font: inherit; color: inherit; touch-action: manipulation; cursor: poin
 .outs i { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--muted); display: inline-block; }
 .outs i.on { background: var(--warn); border-color: var(--warn); }
 .spacer { flex: 1; }
-.tabs { flex: none; }
+#top[hidden] { display: none; }
+.homeBtn { flex: none; gap: 6px; }
+.homeBtn svg { width: 17px; height: 17px; }
+.secName { font-size: 18px; font-weight: 800; white-space: nowrap; }
 .backupDot { color: var(--warn); }
 
-@media (max-width: 1240px) { .brand { display: none; } }
-@media (max-width: 1000px) {
-  #top { flex-wrap: wrap; }
-  .tabs { order: 10; width: 100%; display: flex; }
-  .tabs button { flex: 1; }
-  .brand { display: none; }
-}
 
 /* ---------- chart screen ---------- */
 .chart {
@@ -388,11 +383,8 @@ table.t tr.click:active td { background: var(--panel2); }
 .muted-msg { background: var(--panel2) !important; color: var(--muted) !important; top: 45% !important; }
 .stat .v small { display: block; font-size: 12px; color: var(--muted); font-weight: 700; }
 
-/* ---------- chart Hitter / Pitcher / Team panels ---------- */
-.scoutTop { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-.scopeSeg button { max-width: 180px; }
+/* ---------- Game day Hitter / Pitcher / Team panels ---------- */
 .scoutFacts { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
-.sprayMid { position: relative; height: 300px; }
 table.t tr.now td { background: rgba(var(--accent-rgb), 0.12); }
 table.t tr.now td:first-child { color: var(--accent); font-weight: 800; }
 details.settingsBox > summary { cursor: pointer; list-style: revert; }
@@ -444,4 +436,50 @@ details.settingsBox .grid2 > .card { background: var(--panel2); }
   .printGrid { display: grid; grid-template-columns: 300px 1fr; gap: 12px; align-items: start; }
   .sprayPrint { position: relative; height: 260px; }
   .grid2 { grid-template-columns: 1fr 1fr; }
+}
+
+/* ---------- Home ---------- */
+.homeWrap { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.home { max-width: 1080px; margin: 0 auto; padding: 24px 26px 18px; min-height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; }
+.hTop { display: flex; align-items: center; gap: 12px; }
+.hTop .mark { width: 34px; height: 34px; flex: none; }
+.hTop .name { font-size: 22px; font-weight: 800; letter-spacing: -0.01em; }
+.hTop .date { margin-left: auto; color: var(--muted); font-size: 15px; font-weight: 600; }
+.hGrid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; flex: 1; min-height: 0; }
+.hHero { position: relative; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 24px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.hField { position: absolute; right: -70px; top: 190px; width: 300px; opacity: 0.08; pointer-events: none; }
+.hStack { display: flex; flex-direction: column; gap: 12px; position: relative; min-width: 0; }
+.hLive { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 800; letter-spacing: 0.12em; color: var(--accent); }
+.hLive i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px rgba(var(--accent-rgb), 0.2); }
+.hHero h1 { margin: 0; font-size: 34px; font-weight: 850; letter-spacing: -0.02em; line-height: 1.15; }
+.hSit { color: var(--muted); font-size: 16px; font-weight: 600; }
+.hNums { display: flex; gap: 26px; flex-wrap: wrap; margin-top: 2px; }
+.hNums div { display: flex; flex-direction: column; }
+.hNums b { font-size: 26px; font-weight: 850; }
+.hNums span { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; }
+.hDue { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--line); }
+.hDue .lab { font-size: 11px; font-weight: 800; letter-spacing: 0.1em; color: var(--muted); }
+.hDue .row2 { display: flex; gap: 8px; flex-wrap: wrap; }
+.hDue .p { background: var(--panel2); border-radius: 10px; padding: 8px 12px; font-size: 15px; font-weight: 700; }
+.hDue .p em { font-style: normal; color: var(--muted); font-weight: 650; margin-right: 6px; }
+.hGo { margin-top: auto; display: flex; flex-direction: column; gap: 6px; position: relative; }
+.hGo .btn.big { width: 100%; min-height: 64px; font-size: 19px; border-radius: 14px; }
+.hAlts { justify-content: center; gap: 18px; }
+.hAlt { background: none; border: 0; color: var(--muted); font: inherit; font-size: 15px; font-weight: 650; padding: 8px 6px; cursor: pointer; }
+.hAlt:active { color: var(--text); }
+.hAlt.warn { color: var(--warn); padding: 0; font-size: 13px; }
+.hSecs { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.hSec { flex: 1; display: flex; align-items: center; gap: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; color: var(--text); font: inherit; text-align: left; cursor: pointer; min-height: 84px; }
+.hSec:active { transform: scale(0.99); filter: brightness(1.15); }
+.hSec .ic { width: 50px; height: 50px; border-radius: 14px; display: grid; place-items: center; flex: none; }
+.hSec .ic svg { width: 26px; height: 26px; }
+.hSec .tx { display: flex; flex-direction: column; min-width: 0; }
+.hSec .t { font-size: 19px; font-weight: 800; }
+.hSec .s { color: var(--muted); font-size: 14px; font-weight: 600; margin-top: 3px; }
+.hSec .chev { margin-left: auto; color: var(--muted); font-size: 24px; }
+.hFoot { display: flex; justify-content: center; align-items: center; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: 13px; font-weight: 600; }
+.hFoot .ok { color: var(--accent); }
+@media (max-width: 900px) {
+  .hGrid { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1.25fr 1fr; }
+  .hField { top: auto; bottom: -60px; right: -50px; width: 340px; }
 }
