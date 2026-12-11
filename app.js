@@ -677,6 +677,15 @@ function renderSetup() {
           <button class="btn sm" data-a="slotPlus" ${st.rows.length >= 12 ? 'disabled' : ''}>+ slot</button>
         </div>
       </div>
+      <div class="quickFill">
+        <div class="muted small">Quick fill, top to bottom in batting order (spaces between; use - to skip one):</div>
+        <div class="qfRow">
+          <input class="inp" id="qfNum" placeholder="#: 23 35 12 4 10 …" autocomplete="off" autocorrect="off" spellcheck="false" />
+          <input class="inp" id="qfPos" placeholder="Pos: 2 7 1 5 6 or C LF P …" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" />
+          <input class="inp" id="qfBats" placeholder="Bats: R R L S …" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" />
+          <button class="btn sm primary" data-a="quickFill">Fill</button>
+        </div>
+      </div>
       <div class="list">${rows}</div>
       ${st.mode === 'edit' ? '<p class="muted small">Fix a typo by editing the name. For a substitution tap <b>Sub</b> so the new player gets their own at-bats.</p>' : ''}
     </div>
@@ -735,6 +744,22 @@ function readLineup() {
     (m ? ` <span class="okText">${m} matched earlier games</span> (green numbers).` : '') +
     (rows.length - m ? ` <b>Check the ${rows.length - m === rows.length ? '' : 'other '}names, numbers and positions against the card</b>, then save.` : ' Check, then save.');
   renderSetup();
+}
+// Type a whole column at once (jersey #s, positions, bats) instead of tapping each slot.
+// Positions can be letters (SS) or scorebook numbers (6 = SS).
+function quickFill() {
+  const val = id => (($('#' + id) || {}).value || '').trim();
+  const nums = val('qfNum'), pos = val('qfPos'), bats = val('qfBats');
+  readSetup();
+  const st = ui.setup;
+  const toks = v => v.split(/[\s,;\/|]+/).filter(Boolean);
+  let n = 0, p = 0, b = 0;
+  toks(nums).forEach((t, i) => { const r = st.rows[i]; if (r && /^#?\d{1,3}$/.test(t)) { r.num = t.replace('#', ''); n++; } });
+  toks(pos).forEach((t, i) => { const r = st.rows[i]; const v = asPos(t) || POS_NUM[Number(t)]; if (r && v) { r.pos = v; p++; } });
+  toks(bats).forEach((t, i) => { const r = st.rows[i]; const v = t.toUpperCase().replace(/^B$/, 'S'); if (r && /^[LRS]$/.test(v)) { r.bats = v; b++; } });
+  if (!n && !p && !b) { toast('Type the numbers or positions in batting order, with spaces between'); return; }
+  renderSetup();
+  toast(`Filled ${[n && n + ' numbers', p && p + ' positions', b && b + ' bats'].filter(Boolean).join(', ')} — check them against the card`);
 }
 function previousLineup(opp) {
   if (!opp) return null;
@@ -924,6 +949,7 @@ const actions = {
   scanLineup() { readSetup(); renderScan(); },
   scanBack() { const t = $('#scanText'); if (t) ui.setup.scanText = t.value; renderSetup(); },
   readLineup() { readLineup(); },
+  quickFill() { quickFill(); },
   slotMinus() { readSetup(); if (ui.setup.rows.length > 1) ui.setup.rows.pop(); renderSetup(); },
   subIn(d) { readSetup(); const r = ui.setup.rows[Number(d.i)]; if (r.hid) r.oldHid = r.hid; r.hid = null; r.name = ''; r.num = ''; renderSetup(); const el = $('#modal').querySelectorAll('[data-f=name]')[Number(d.i)]; if (el) el.focus(); },
   copyLineup() {
