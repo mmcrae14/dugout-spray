@@ -421,7 +421,7 @@ function renderGames() {
       <div class="card">
         <h2>Display & device</h2>
         <div class="row"><button class="btn ${settings.sun ? 'on' : ''}" data-a="toggleSun">☀︎ Sunlight mode ${settings.sun ? 'on' : 'off'}</button></div>
-        <div class="muted small">Running as: <b>${standalone ? 'Home Screen app ✓' : 'Safari tab — add to Home Screen for offline use'}</b><br><span id="persistStatus"></span><br>${storageLineHTML()}<br>Version <b>${VERSION}</b>${updateAvailable ? ` · <span class="backupDot">version ${esc(updateAvailable)} is available</span>` : ''}</div>
+        <div class="muted small">Running as: <b>${standalone ? 'Home Screen app ✓' : 'Safari tab — add to Home Screen for offline use'}</b><br><span id="offlineStatus"></span><br><span id="persistStatus"></span><br>${storageLineHTML()}<br>Version <b>${VERSION}</b>${updateAvailable ? ` · <span class="backupDot">version ${esc(updateAvailable)} is available</span>` : ''}</div>
         <div class="row"><button class="btn sm" data-a="checkUpdate">Check for update</button><button class="btn sm ${updateAvailable ? 'primary' : ''}" data-a="updateApp">Update app now</button></div>
       </div>
     </div>
@@ -454,7 +454,40 @@ function storageLineHTML() {
     ? `<span class="backupDot">Storage: ${mb} MB of about 5 MB (${p}%). Back up, then delete old seasons' games.</span>`
     : `Storage: ${mb} MB of about 5 MB (${p}%)`;
 }
+// True once this copy of the app (this exact version) is fully saved on the iPad for use with no internet.
+async function offlineReady() {
+  try {
+    if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller || !window.caches) return false;
+    const c = await caches.open('dugout-spray-v' + VERSION);   // sw.js CACHE is kept equal to this
+    return (await c.keys()).length >= APP_FILES.length;
+  } catch (e) { return false; }
+}
+// Same list as ASSETS in sw.js. If iOS cut the background save short, the app fills in its own
+// offline copy — only when the website has this same version, so files are never mixed.
+const APP_FILES = ['./', './index.html', './app.css', './core.js', './xlsx.js', './views.js', './app.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
+async function ensureOfflineCopy() {
+  try {
+    if (!window.caches || await offlineReady()) return;
+    if (!navigator.serviceWorker || !navigator.serviceWorker.controller) return;   // the service worker does the first save
+    const c = await caches.open('dugout-spray-v' + VERSION);
+    await c.addAll(APP_FILES.map(u => new Request(u, { cache: 'reload' })));
+    if (await offlineReady() && settings.offlineReadyFor !== VERSION) {
+      settings.offlineReadyFor = VERSION; saveSettings();
+      toast('Saved on this iPad: the app now opens with no internet ✓');
+    }
+    if (ui.tab === 'games') updateOfflineStatus();
+  } catch (e) { /* try again next time the app opens with internet */ }
+}
+function updateOfflineStatus() {
+  const el = document.getElementById('offlineStatus');
+  if (!el) return;
+  offlineReady().then(ok => {
+    el.innerHTML = ok ? 'Offline: <b>ready — opens with no internet ✓</b>'
+      : '<span class="backupDot">Offline: not ready yet. Keep the app open with internet for about 30 seconds.</span>';
+  });
+}
 function updatePersistStatus() {
+  updateOfflineStatus();
   const el = document.getElementById('persistStatus');
   if (!el || !navigator.storage || !navigator.storage.persisted) return;
   navigator.storage.persisted().then(p => {
@@ -1081,6 +1114,7 @@ async function checkForUpdate(manual) {
     } else {
       updateAvailable = null;
       if (manual) toast(`You have the latest version (${VERSION})`);
+      ensureOfflineCopy();
     }
     render();
   } catch (e) {
@@ -1106,6 +1140,15 @@ async function updateApp() {
 
 const isLocal = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && !/[?&]sw=1/.test(location.search);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !isLocal) {
+  const announceOffline = () => offlineReady().then(ok => {
+    if (ok && settings.offlineReadyFor !== VERSION) {
+      settings.offlineReadyFor = VERSION; saveSettings();
+      toast('Saved on this iPad: the app now opens with no internet ✓');
+    }
+    if (ui.tab === 'games') updateOfflineStatus();
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => setTimeout(announceOffline, 500));
+  navigator.serviceWorker.ready.then(() => setTimeout(announceOffline, 1000));
   navigator.serviceWorker.register('sw.js').then(reg => {
     reg.update().catch(() => {});
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });

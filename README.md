@@ -8,7 +8,7 @@ Plain HTML/CSS/JS with no build step and no dependencies.
 2. Tap **Share → Add to Home Screen**.
 3. From then on, **always open it from the Home Screen icon**. Safari and the Home Screen app keep separate data.
 
-After the first open it works with no internet.
+The first time you open it from the icon, keep it open **with internet** until it says *“Saved on this iPad: the app now opens with no internet ✓”* (a few seconds). **Games → Display & device → Offline** shows **ready ✓** once it's saved. After that it works with no internet.
 
 ## The four tabs
 - **Chart**: log every pitch. Tap the **pitch** and the **result** in either order. The count updates on its own and the at-bat ends on ball four, strike three, HBP or a ball in play. For a ball in play: tap the field where it went → GB/LD/FB/PU/Bunt → result.
