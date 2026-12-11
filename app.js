@@ -400,7 +400,7 @@ function renderGames() {
     <div class="card">
       <h2>Team rosters</h2>
       <p class="muted small" style="margin:0">Load each opponent's roster from MaxPreps at home. On game day, New game shows it next to the batting order. Mark one roster as <b>our team</b> for one-tap pitcher choices. Rosters are included in backups.</p>
-      <div class="row"><button class="btn primary" data-a="rosterNew">⬇ Load a roster from MaxPreps</button></div>
+      <div class="row"><button class="btn primary" data-a="rosterPasteNew">📋 Paste roster</button><button class="btn" data-a="rosterNew">⬇ Load from MaxPreps (how-to)</button></div>
       ${Object.values(rosters).sort((a, b) => (settings.ourTeam === norm(b.team)) - (settings.ourTeam === norm(a.team)) || a.team.localeCompare(b.team)).map(r => `<div class="gameRow"><div class="info"><div class="o ell">${esc(r.team)}${settings.ourTeam === norm(r.team) ? ' <span class="tag">our team</span>' : ''}</div><div class="muted small">${r.players.length} players · updated ${esc(fmtWhen(r.updatedAt))}</div></div><button class="btn sm" data-a="rosterOpen" data-t="${esc(r.team)}">Edit</button></div>`).join('') || '<div class="muted small">No rosters yet.</div>'}
     </div>
     <div class="card">
@@ -770,8 +770,8 @@ function renderSetup() {
           <div class="row" style="justify-content:space-between">
             <div class="secTitle ell" style="margin:0">${rosterHead}</div>
             <div class="row">
-              <button class="btn sm" data-a="rosterImport" ${opp ? '' : 'disabled'}>⬇ MaxPreps</button>
-              <button class="btn sm" data-a="rosterEdit" ${opp ? '' : 'disabled'}>Edit roster</button>
+              <button class="btn sm" data-a="rosterImport">⬇ MaxPreps</button>
+              <button class="btn sm" data-a="rosterEdit">Edit roster</button>
             </div>
           </div>
           ${players.length > 8 ? `<input class="inp" id="rFilter" data-filter="#rList" placeholder="Find name or #" autocomplete="off" autocorrect="off" spellcheck="false" value="${esc(st.filter || '')}" />` : ''}
@@ -779,7 +779,7 @@ function renderSetup() {
           <div class="addP">
             <input class="inp" id="apNum" placeholder="#" inputmode="numeric" autocomplete="off" enterkeyhint="next" />
             <input class="inp" id="apName" placeholder="Add a player" autocapitalize="words" autocomplete="off" autocorrect="off" enterkeyhint="done" />
-            <button class="btn sm primary" data-a="addPlayer" ${opp ? '' : 'disabled'}>Add</button>
+            <button class="btn sm primary" data-a="addPlayer">Add</button>
           </div>
         </div>
       </div>
@@ -942,6 +942,32 @@ function saveSetup() {
 }
 
 /* ---------------- team rosters ---------------- */
+// The "Copy roster" Safari bookmark. Readable source: roster-bookmark.src.js. It runs only on maxpreps.com,
+// reads the roster table on the page and copies it; nothing is sent anywhere.
+const ROSTER_BOOKMARK = "javascript:(function(){var t=document.querySelector('table');if(!/maxpreps\\.com$/.test(location.hostname)||!t){alert('Open a team\u2019s Roster page on maxpreps.com, then tap this bookmark again.');return;}var hs=[].map.call(t.querySelectorAll('th'),function(h){return h.innerText.trim().toLowerCase();});function col(re,d){for(var i=0;i<hs.length;i++){if(re.test(hs[i]))return i;}return d;}var cN=col(/^(\\x23|no\\.?|num)/,0),cP=col(/player|name|athlete/,1),cG=col(/grade|yr|class/,2),cX=col(/pos/,3);function txt(c){return c?c.innerText.trim():'';}var ps=[];[].forEach.call(t.querySelectorAll('tr'),function(r){var c=r.querySelectorAll('td');if(c.length<2)return;var cell=c[cP],a=cell&&cell.querySelector('a');var n=((a?a.innerText:txt(cell)).split('\\n').map(function(x){return x.trim();}).filter(Boolean)[0])||'';if(!n||/claimed profile/i.test(n))return;var pos=txt(c[cX]),g=txt(c[cG]);ps.push({num:txt(c[cN]).replace(/[^0-9]/g,''),name:n,grade:g==='-'?'':g,pos:pos==='-'?'':pos});});if(!ps.length){alert('No players found on this page. Open the team\u2019s Roster tab on MaxPreps.');return;}var m=document.title.match(/^(.*?)\\s+(?:(?:Varsity|JV|Junior Varsity|Freshman)\\s+)?(?:Baseball|Softball)/i);var team=m?m[1].trim():'';var s=JSON.stringify({ds:'roster',v:1,team:team,players:ps});var o=document.getElementById('dsRosterBox');if(o)o.remove();var d=document.createElement('div');d.id='dsRosterBox';d.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;font:16px -apple-system,Helvetica,sans-serif';var b=document.createElement('div');b.style.cssText='background:white;color:black;border-radius:16px;padding:20px;width:88vw;max-width:380px;text-align:center;box-sizing:border-box;display:flex;flex-direction:column';var h=document.createElement('div');h.style.cssText='font-size:19px;font-weight:700;margin-bottom:6px';h.textContent=(team||'This team')+': '+ps.length+' players';var p=document.createElement('div');p.style.cssText='color:dimgray;font-size:14px;margin-bottom:14px';p.textContent=ps.slice(0,4).map(function(x){return (x.num?x.num+' ':'')+x.name;}).join(', ')+(ps.length>4?', \u2026':'');var k=document.createElement('button');k.style.cssText='font-size:18px;font-weight:700;padding:14px;border-radius:12px;border:0;background:rgb(21,128,61);color:white;align-self:stretch';k.textContent='Copy roster';var q=document.createElement('div');q.style.cssText='color:dimgray;font-size:13px;margin-top:10px';q.textContent='Then open Dugout Spray \u2192 Paste roster.';var x=document.createElement('button');x.style.cssText='background:none;border:0;color:gray;font-size:15px;margin-top:10px;padding:8px';x.textContent='Close';function done(){k.textContent='Copied \u2713 Now open Dugout Spray';k.style.background='rgb(51,51,51)';}function fb(){var ta=document.createElement('textarea');ta.value=s;ta.setAttribute('readonly','');ta.style.cssText='position:fixed;top:0;left:0;opacity:0';document.body.appendChild(ta);ta.focus();ta.setSelectionRange(0,s.length);var ok=false;try{ok=document.execCommand('copy');}catch(e){}ta.remove();if(ok)done();else alert('Could not copy. Try again.');}k.onclick=function(){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(s).then(done,fb);}else fb();};x.onclick=function(){d.remove();};d.onclick=function(e){if(e.target===d)d.remove();};d.dataset.roster=s;b.appendChild(h);b.appendChild(p);b.appendChild(k);b.appendChild(q);b.appendChild(x);d.appendChild(b);document.body.appendChild(d);})();";
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* fall back below */ }
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.appendChild(ta); ta.focus(); ta.setSelectionRange(0, text.length);
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) { /* ignore */ }
+  ta.remove();
+  return ok;
+}
+// Read pasted roster text: the bookmark's copy, a MaxPreps page copied by hand, or a typed list.
+function readRosterText() {
+  const R = ui.rost;
+  const clip = parseRosterClip(R.text);
+  R.clipNote = '';
+  R.fromClip = !!clip;
+  if (clip) {
+    if (!R.team.trim()) R.team = clip.team;
+    else if (clip.team && norm(clip.team) !== norm(R.team)) R.clipNote = `This roster was copied from the MaxPreps page for <b>${esc(clip.team)}</b>. Check that it's the right team.`;
+    R.preview = clip.players;
+  } else R.preview = parseRosterText(R.text);
+  if (!R.preview.length) { R.preview = null; toast('No players found. On MaxPreps tap the Copy roster bookmark, then Paste roster here.'); return; }
+  renderRoster();
+}
 function openRoster(team, view, back) {
   const r = getRoster(team);
   ui.rost = {
@@ -976,24 +1002,37 @@ function renderRoster() {
     if (pv) {
       const isNew = p => !cur || !cur.players.some(x => norm(x.name) === norm(p.name));
       const nNew = pv.filter(isNew).length;
-      pvHtml = `<div class="scanNote">Found <b>${pv.length} players</b>${cur ? ` · ${nNew} new, ${pv.length - nNew} already on the roster (number and position updated)` : ''}.</div>
+      pvHtml = `<div class="scanNote">Found <b>${pv.length} player${pv.length === 1 ? '' : 's'}</b>${cur ? ` · ${nNew} new, ${pv.length - nNew} already on the roster (number and position updated)` : ''}.</div>
         <div class="rsPrev">${pv.map(p => `<div><b class="rn">${p.num ? '#' + esc(p.num) : ''}</b><span class="ell">${esc(p.name)}</span><span class="rtag">${esc([p.pos, p.grade].filter(Boolean).join(' · '))}</span>${isNew(p) && cur ? '<span class="subTag">NEW</span>' : ''}</div>`).join('')}</div>`;
     }
     openModal(`<div class="panel">
       <div class="ph"><h2>Load roster from MaxPreps</h2><button class="btn sm ghost" data-a="rosterBack">Back</button></div>
       <div class="pb">
-        <div><label class="f">Team</label><input class="inp" id="rsTeam" value="${esc(R.team)}" placeholder="Team name" autocapitalize="words" autocomplete="off" /></div>
-        <ol class="scanSteps">
-          <li>At home (needs internet): in Safari open <b>maxpreps.com</b>, find the team, tap <b>Roster</b>.</li>
-          <li>Press and hold on the first player's name, then drag the selection down past the last player. Selecting the whole page is fine too; the extra text is ignored.</li>
-          <li>Tap <b>Copy</b>. Come back, press and hold in the box below, tap <b>Paste</b>, then <b>Read roster</b>.</li>
-        </ol>
-        <textarea class="note" id="riText" style="min-height:${pv ? 90 : 200}px" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Paste the roster here. A typed list works too, one player per line:
-12 John Smith SS
+        <div><label class="f">Team</label><input class="inp" id="rsTeam" value="${esc(R.team)}" placeholder="Filled in from MaxPreps" autocapitalize="words" autocomplete="off" /></div>
+        ${pv ? '' : `<div class="pasteBox">
+          <button class="btn primary big" data-a="rosterPaste">📋 Paste roster</button>
+          <div class="muted small">At home, on the team's <b>Roster</b> page on maxpreps.com, tap your <b>Copy roster</b> bookmark, then come back and tap <b>Paste roster</b>.</div>
+        </div>
+        <details class="howTo" ${settings.bookmarkSet ? '' : 'open'}>
+          <summary><b>One-time setup:</b> add the Copy roster bookmark to Safari</summary>
+          <ol class="scanSteps">
+            <li>Tap <button class="btn sm" data-a="copyBookmark">Copy bookmark code</button></li>
+            <li>In <b>Safari</b>, open any page (maxpreps.com is fine). Tap <b>Share</b> (□↑) → <b>Add Bookmark</b>. Name it <b>Copy roster</b>, choose <b>Favorites</b>, tap <b>Save</b>.</li>
+            <li>Tap the <b>Bookmarks</b> button (📖) → <b>Favorites</b> → <b>Edit</b> → tap <b>Copy roster</b>. Tap the address line, clear it (ⓧ), press and hold → <b>Paste</b>. Tap <b>Done</b>.</li>
+            <li>To use it: open a team's <b>Roster</b> on maxpreps.com, tap the address bar, and tap <b>Copy roster</b> under Favorites (or open it from 📖). Tap <b>Copy roster</b> in the box that appears.</li>
+          </ol>
+          <button class="btn sm ghost" data-a="bookmarkDone">${settings.bookmarkSet ? 'Done ✓' : 'I’ve set it up — hide these steps'}</button>
+        </details>`}
+        <details class="howTo" ${(pv || R.text) && !R.fromClip ? 'open' : ''}>
+          <summary>Or paste a roster you copied by hand / type a list</summary>
+          <p class="muted small" style="margin:6px 0">Select the player list on MaxPreps (or the whole page), <b>Copy</b>, press and hold in the box, <b>Paste</b>, then <b>Read roster</b>. Or type one player per line: <i>12 John Smith SS</i>.</p>
+          <textarea class="note" id="riText" style="min-height:${pv ? 70 : 140}px" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="12 John Smith SS
 7 Luis Ortega CF">${esc(R.text)}</textarea>
+        </details>
+        ${R.clipNote ? `<div class="scanNote">${R.clipNote}</div>` : ''}
         ${pvHtml}
       </div>
-      <div class="pf"><button class="btn ghost" data-a="rosterBack">Back</button><button class="btn ${pv ? '' : 'primary'}" data-a="rosterRead">Read roster</button>${pv && pv.length ? `<button class="btn primary" data-a="rosterImportSave">Save ${pv.length} players</button>` : ''}</div>
+      <div class="pf"><button class="btn ghost" data-a="rosterBack">Back</button><button class="btn" data-a="rosterRead">Read roster</button>${pv && pv.length ? `<button class="btn primary" data-a="rosterImportSave">Save ${pv.length} player${pv.length === 1 ? '' : 's'}</button>` : ''}</div>
     </div>`, true);
     return;
   }
@@ -1232,15 +1271,22 @@ const actions = {
     if (R && R.view === 'import' && R.fromEdit) { readRoster(); R.view = 'edit'; R.preview = null; renderRoster(); return; }
     rosterDone(null);
   },
-  rosterToImport() { readRoster(); ui.rost.view = 'import'; ui.rost.fromEdit = true; renderRoster(); },
-  rosterRead() {
+  rosterToImport() { readRoster(); Object.assign(ui.rost, { view: 'import', fromEdit: true, preview: null, clipNote: '', text: '' }); renderRoster(); },
+  rosterRead() { readRoster(); readRosterText(); },
+  async rosterPaste() {
     readRoster();
-    const R = ui.rost;
-    const list = parseRosterText(R.text);
-    if (!list.length) { toast('No players found. Copy the roster table and paste it again.'); return; }
-    R.preview = list;
-    renderRoster();
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch (e) { text = ''; }
+    if (!text.trim()) { toast('Nothing to paste. Copy the roster on MaxPreps first, or press and hold in the box below → Paste.'); const d = $('#modal').querySelectorAll('details.howTo'); if (d[1]) d[1].open = true; return; }
+    ui.rost.text = text;
+    readRosterText();
   },
+  rosterPasteNew() { openRoster('', 'import', false); actions.rosterPaste(); },
+  async copyBookmark() {
+    const ok = await copyText(ROSTER_BOOKMARK);
+    toast(ok ? 'Bookmark code copied. Now do step 2 in Safari.' : 'Could not copy. Try again.');
+  },
+  bookmarkDone() { readRoster(); settings.bookmarkSet = !settings.bookmarkSet; saveSettings(); renderRoster(); },
   rosterImportSave() {
     readRoster();
     const R = ui.rost;

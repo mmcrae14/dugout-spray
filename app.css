@@ -348,6 +348,11 @@ label.f { display: block; font-size: 12px; color: var(--muted); font-weight: 700
 .addP { display: grid; grid-template-columns: 60px minmax(0,1fr) auto; gap: 6px; }
 .dragGhost { position: fixed; left: 0; top: 0; z-index: 100; pointer-events: none; opacity: 0.92; box-shadow: 0 10px 30px rgba(0,0,0,0.5); background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; }
 .dragging { opacity: 0.35; }
+.pasteBox { display: flex; flex-direction: column; gap: 8px; align-items: stretch; text-align: center; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); }
+.btn.big { min-height: 56px; font-size: 18px; font-weight: 800; justify-content: center; }
+details.howTo { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+details.howTo summary { cursor: pointer; min-height: 32px; display: list-item; }
+details.howTo .scanSteps li { margin: 8px 0; }
 .rsRow { display: grid; grid-template-columns: 64px minmax(0,1fr) 96px 76px 40px; gap: 6px; align-items: center; }
 .rsHead { padding: 0 2px; font-weight: 700; }
 .rsPrev { border: 1px solid var(--line); border-radius: 12px; padding: 4px 8px; max-height: 300px; overflow-y: auto; }

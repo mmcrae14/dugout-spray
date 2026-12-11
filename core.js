@@ -2,7 +2,7 @@
    Loaded first; the other scripts share these top-level names. */
 'use strict';
 
-const VERSION = '2.4.0';
+const VERSION = '2.4.1';
 const K = {
   settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes',
   game: id => 'ds2.game.' + id
@@ -713,6 +713,19 @@ function parseRosterText(text) {
     out.push({ num, name: r.name, pos, grade: '', bats: r.bats || '' });
   }
   return dedupeRoster(out);
+}
+// Text copied by the "Copy roster" Safari bookmark (see roster-bookmark.src.js): {"ds":"roster","team":…,"players":[…]}
+function parseRosterClip(text) {
+  const t = String(text || '').trim();
+  if (!t.startsWith('{') || t.indexOf('"ds"') < 0) return null;
+  let d;
+  try { d = JSON.parse(t); } catch (e) { return null; }
+  if (!d || d.ds !== 'roster' || !Array.isArray(d.players)) return null;
+  const players = d.players.filter(p => p && typeof p.name === 'string' && /[A-Za-z]{2}/.test(p.name)).map(p => ({
+    num: String(p.num || '').replace(/[^0-9]/g, '').slice(0, 3), name: titleCaseIfCaps(p.name.trim().replace(/\s+/g, ' ')).slice(0, 40),
+    pos: String(p.pos || '').toUpperCase().slice(0, 20), grade: String(p.grade || '').slice(0, 6)
+  }));
+  return { team: typeof d.team === 'string' ? d.team.trim().slice(0, 40) : '', players: dedupeRoster(players) };
 }
 function dedupeRoster(list) {
   const seen = new Set();
