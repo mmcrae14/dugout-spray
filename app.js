@@ -15,6 +15,7 @@ const ui = {
   setup: null
 };
 let undoStack = [];
+let updateAvailable = null;   // newer version number found online (see checkForUpdate)
 
 function pushUndo(label) {
   undoStack.push({ g: JSON.stringify(game), label });
@@ -143,9 +144,10 @@ function render() {
 function renderTop() {
   const tabs = [['chart', 'Chart'], ['ask', 'Ask'], ['teams', 'Teams'], ['games', 'Games']];
   const tabHTML = `<div class="seg tabs">${tabs.map(([k, l]) => `<button class="${ui.tab === k ? 'on' : ''}" data-a="tab" data-v="${k}">${l}</button>`).join('')}</div>`;
-  const backup = needsBackup()
+  const upd = updateAvailable ? `<button class="btn sm primary" data-a="updateApp" title="A newer version of the app is available">⬆ Update</button>` : '';
+  const backup = upd + (needsBackup()
     ? `<button class="btn sm ghost" data-a="backup" title="Back up all games to Google Drive"><span class="backupDot">●</span> Back up</button>`
-    : '';
+    : '');
   if (!game) return `<div class="brand">Dugout Spray</div><div class="spacer"></div>${backup}${tabHTML}`;
   const g = game;
   const pc = g.atBats.reduce((n, ab) => n + ab.pitches.filter(p => p.pid === g.pitcherId).length, 0);
@@ -419,7 +421,8 @@ function renderGames() {
       <div class="card">
         <h2>Display & device</h2>
         <div class="row"><button class="btn ${settings.sun ? 'on' : ''}" data-a="toggleSun">☀︎ Sunlight mode ${settings.sun ? 'on' : 'off'}</button></div>
-        <div class="muted small">Running as: <b>${standalone ? 'Home Screen app ✓' : 'Safari tab — add to Home Screen for offline use'}</b><br><span id="persistStatus"></span><br>${storageLineHTML()}<br>Version ${VERSION}</div>
+        <div class="muted small">Running as: <b>${standalone ? 'Home Screen app ✓' : 'Safari tab — add to Home Screen for offline use'}</b><br><span id="persistStatus"></span><br>${storageLineHTML()}<br>Version <b>${VERSION}</b>${updateAvailable ? ` · <span class="backupDot">version ${esc(updateAvailable)} is available</span>` : ''}</div>
+        <div class="row"><button class="btn sm" data-a="checkUpdate">Check for update</button><button class="btn sm ${updateAvailable ? 'primary' : ''}" data-a="updateApp">Update app now</button></div>
       </div>
     </div>
     <div class="card">
@@ -932,6 +935,8 @@ const actions = {
   exportXlsx() { exportXlsx(ui.exportScope); },
   exportTeam(d) { exportXlsx('opp:' + d.k); },
   print() { window.print(); },
+  checkUpdate() { checkForUpdate(true); },
+  updateApp() { updateApp(); },
   saveReport() { saveReport(); },
   saveCodes() {
     const raw = ($('#codesInput').value || '').split(',').map(s => s.trim().toUpperCase()).filter(s => s && s !== UNKNOWN);
@@ -1061,9 +1066,55 @@ render();
   if (appleTouch && !standalone) banner('⚠️ You are in a Safari tab. Games saved here are separate from the Home Screen app, and Safari can erase them after 7 days. Use Share → Add to Home Screen and open it from the icon.');
 }
 
+/* ---------------- updates ----------------
+   iOS doesn't reliably update Home Screen apps on its own, so the app asks the website which
+   version is current (only when there's internet) and offers an Update button. Updating replaces
+   the app's files only; games, notes and settings are never touched. */
+async function checkForUpdate(manual) {
+  try {
+    const txt = await (await fetch('sw.js?check=' + Date.now(), { cache: 'no-store' })).text();
+    const m = txt.match(/dugout-spray-v([\d.]+)/);
+    const latest = m && m[1];
+    if (latest && latest !== VERSION) {
+      updateAvailable = latest;
+      if (manual) toast(`Version ${latest} is available — tap Update app now`);
+    } else {
+      updateAvailable = null;
+      if (manual) toast(`You have the latest version (${VERSION})`);
+    }
+    render();
+  } catch (e) {
+    if (manual) toast('No internet here — check for updates when you have a connection');
+  }
+}
+async function updateApp() {
+  if (ui.flow) { toast('Finish or cancel the ball in play first'); return; }
+  if (!navigator.onLine) { toast('Update needs internet — your games are safe, try again with a connection'); return; }
+  if (!confirm('Update the app now? It reloads in a few seconds. Your games, notes and settings stay on this iPad.')) return;
+  toast('Updating…');
+  try {
+    // Pull every file fresh from the website first, so nothing old is reused.
+    const files = ['./', 'index.html', 'app.css', 'core.js', 'xlsx.js', 'views.js', 'app.js', 'manifest.webmanifest', 'sw.js'];
+    await Promise.all(files.map(f => fetch(f, { cache: 'reload' })));
+  } catch (e) { toast('Update needs internet — nothing changed'); return; }
+  try {
+    if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+    if (window.caches) for (const k of await caches.keys()) if (k.startsWith('dugout-spray')) await caches.delete(k);
+  } catch (e) { /* keep going: a reload still picks up the fresh files */ }
+  location.replace(location.pathname + '?updated=' + Date.now());
+}
+
 const isLocal = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && !/[?&]sw=1/.test(location.search);
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !isLocal) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
+if (location.protocol.startsWith('http') && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+  if (/[?&]updated=/.test(location.search)) { setTimeout(() => toast(`Updated to version ${VERSION}`), 300); history.replaceState(null, '', location.pathname); }
+  setTimeout(() => checkForUpdate(false), 1500);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(false); });
 }
 
 // test hook (harmless in production)

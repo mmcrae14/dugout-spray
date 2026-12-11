@@ -38,5 +38,5 @@ Send it to Drive and open it in Google Sheets. Every tab has filters on the head
 ## Updating the app
 1. Bump `VERSION` in `core.js` **and** `CACHE` in `sw.js` to the same number (for example `2.2.1` / `dugout-spray-v2.2.1`). The iPad only updates when `CACHE` changes.
 2. Push to `main`. GitHub Pages republishes in about a minute.
-3. The iPad downloads the whole new version in the background and switches to it the next time the app is opened. Versions are never mixed, so an update can't break a game in progress.
+3. On the iPad, an **⬆ Update** button appears in the top bar the next time the app is opened with internet. You can also use **Games → Display & device → Check for update / Update app now**. Updating replaces the app's files only; games, notes and settings stay. (iOS often doesn't update Home Screen apps on its own, which is why this button exists.)
 4. Check **Games → Display & device → Version** on the iPad.
