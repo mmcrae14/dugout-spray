@@ -2,7 +2,7 @@
    Loaded first; the other scripts share these top-level names. */
 'use strict';
 
-const VERSION = '2.8.3';
+const VERSION = '2.9.0';
 const K = {
   settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes',
   game: id => 'ds2.game.' + id
@@ -10,6 +10,8 @@ const K = {
 const GAME_PREFIX = 'ds2.game.';
 const DEFAULT_CODES = ['FBA', 'FBI', 'FBM', 'FBO', 'FBU', '2FB', 'CUT', 'CB', 'SL', 'CH', 'SPLIT'];
 const UNKNOWN = '?';
+// Scouting another team's game from the stands: a simple pitch set (pitch type is optional)
+const SCOUT_CODES = ['FB', 'Breaking', 'CH'];
 
 // Pitch results. Count rules: B adds a ball, CS/SS add a strike, F adds a strike only below 2.
 const PR = [
@@ -122,6 +124,9 @@ let notes = lsGet(K.notes, {});
 // When each note was last edited, so a restore keeps whichever copy is newer.
 let notesT = lsGet('ds2.notesT', {});
 function saveNotes() { lsSet(K.notes, notes); lsSet('ds2.notesT', notesT); }
+// Team info (Scout opponents): catcher pop times. { [team key]: { pops: [{ id, name, num, t, date, at }] } }
+let teamInfo = lsGet('ds2.teaminfo', {});
+function saveTeamInfo() { lsSet('ds2.teaminfo', teamInfo); }
 function hitterNoteKey(opp, name) { return norm(opp) + '|' + norm(name); }
 function teamNoteKey(opp) { return norm(opp) + '|__team__'; }
 
@@ -165,6 +170,7 @@ function summary(g) {
   return {
     id: g.id, date: g.date, opponent: g.opponent, createdAt: g.createdAt, updatedAt: g.updatedAt,
     endedAt: g.endedAt || null,
+    scout: g.scout || null,
     abs: g.atBats.filter(a => a.end).length,
     pitches: g.atBats.reduce((n, a) => n + a.pitches.length, 0)
   };
@@ -212,6 +218,14 @@ function storageBytes() {
   return n;
 }
 function allGames() { return index.map(s => loadGame(s.id)).filter(Boolean); }
+// Games we played (our pitchers). Scouted games (two other teams) are kept out of our pitching numbers.
+function ourGames() { return allGames().filter(g => !g.scout); }
+const ourP = precs => precs.filter(x => !x.g.scout);
+// A scouted game is saved as two linked games, one per batting team. g.scout = { id, side: 'away'|'home', team (the team pitching), other (the linked game's id) }
+function scoutOther(g) { return g && g.scout ? loadGame(g.scout.other) : null; }
+function scoutTeams(s) { return s.scout.side === 'away' ? [s.opponent, s.scout.team] : [s.scout.team, s.opponent]; }
+function scoutTitle(s) { const [a, h] = scoutTeams(s); return `${a} @ ${h}`; }
+function halfLabel(g) { return (g.scout.side === 'away' ? '▲ Top ' : '▼ Bot ') + inningLabel(g.inning); }
 function saveGame(g) {
   g.updatedAt = Date.now();
   const ok = lsSet(K.game(g.id), g);
@@ -402,7 +416,9 @@ function byPitch(precs) {
   return codeSort([...m.values()]);
 }
 function codeSort(list) {
-  const order = settings.codes.concat([UNKNOWN]);
+  // a scouted pitcher's list (FB / Breaking / CH) keeps that order; ours follow the pitch buttons
+  const scoutOnly = list.every(x => SCOUT_CODES.includes(x.code) || x.code === UNKNOWN);
+  const order = scoutOnly ? SCOUT_CODES.concat([UNKNOWN]) : settings.codes.concat(SCOUT_CODES, [UNKNOWN]);
   const rank = c => { const i = order.indexOf(c); return i < 0 ? 98 : i; };
   return list.sort((a, b) => rank(a.code) - rank(b.code) || a.code.localeCompare(b.code));
 }

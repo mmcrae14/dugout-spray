@@ -136,7 +136,7 @@ function abTable(recs, opts) {
   if (!recs.length) return '<div class="muted">No at-bats yet.</div>';
   const rows = recs.slice().reverse().map(r => `<tr>
       ${opts.hitter ? `<td class="tl">${esc(r.hname)}</td>` : ''}
-      ${opts.date ? `<td class="tl">${esc(fmtDate(r.g.date))}${opts.opp ? ' vs ' + esc(r.opp) : ''}</td>` : ''}
+      ${opts.date ? `<td class="tl">${esc(fmtDate(r.g.date))}${opts.opp ? ' vs ' + esc(r.opp) : ''}${r.g.scout ? ' <span class="tag">scouted</span>' : ''}</td>` : ''}
       <td>${inningLabel(r.ab.inning)}</td>
       ${opts.pitcher === false ? '' : `<td class="tl">${esc(r.pname)}</td>`}
       <td class="tl wrap">${seqHTML(r.ab)}</td>
@@ -158,8 +158,9 @@ function scoutHTML(recs, precs, opts) {
   opts = opts || {};
   const { S, T, tips } = scoutPlan(recs, precs);
   const games = S.games;
+  const nSc = new Set(recs.filter(r => r.g.scout).map(r => r.g.id)).size;
   const head = S.pa
-    ? `vs our pitching: <b>${S.h}-for-${S.ab}</b>${S.k ? ` · ${S.k} K` : ''}${S.bb + S.hbp ? ` · ${S.bb + S.hbp} BB/HBP` : ''}${S.d2 + S.d3 + S.hr ? ` · ${S.d2 + S.d3 + S.hr} XBH` : ''} <span class="muted">(${games} game${games === 1 ? '' : 's'}, ${S.pitches} pitches)</span>`
+    ? `${nSc ? 'All games' : 'vs our pitching'}: <b>${S.h}-for-${S.ab}</b>${S.k ? ` · ${S.k} K` : ''}${S.bb + S.hbp ? ` · ${S.bb + S.hbp} BB/HBP` : ''}${S.d2 + S.d3 + S.hr ? ` · ${S.d2 + S.d3 + S.hr} XBH` : ''} <span class="muted">(${games} game${games === 1 ? '' : 's'}${nSc ? `, ${nSc} scouted` : ''}, ${S.pitches} pitches)</span>`
     : '<span class="muted">No completed at-bats yet</span>';
   return `<div class="scout">
     <div class="scoutHead">${head}</div>
@@ -168,7 +169,7 @@ function scoutHTML(recs, precs, opts) {
     ${tipsHTML(tips)}
     <div class="secTitle">Each pitch vs this hitter</div>
     ${hitterPitchTable(T)}
-    <div class="secTitle">What we've thrown (newest first)</div>
+    <div class="secTitle">${nSc ? 'Every at-bat' : "What we've thrown"} (newest first)</div>
     ${abTable(recs, { date: opts.dates !== false })}
   </div>`;
 }
@@ -220,7 +221,7 @@ function pitcherScoutHTML(g) {
     <div class="scoutHead"><b>${esc(name)}</b> <span class="muted">today</span></div>
     ${statBoxes([['Pitches', P.n], ['Strike%', pctStr(P.strikes, P.n)], ['1st-pitch K%', pctStr(P.fpS, P.fpN)], ['Batters', P.bf], ['K', P.k], ['BB/HBP', P.bb + P.hbp], ['Hits', P.h], ['Whiff%', pctStr(P.whiffs, P.swings)]])}
     ${byInn ? `<div class="muted small">Pitches by inning: ${byInn}</div>` : ''}
-    <div class="secTitle">What we throw in each count <span class="muted">(now ${b}-${s})</span></div>
+    <div class="secTitle">${g.scout ? 'What he throws' : 'What we throw'} in each count <span class="muted">(now ${b}-${s})</span></div>
     ${mixTable(precs, null, `${b}-${s}`)}
     <div class="secTitle">Which pitches are working</div>
     ${pitcherPitchTable(byPitch(precs))}
@@ -235,8 +236,8 @@ function teamScoutHTML(g) {
     .sort((x, y) => (y.S.h * 2 + y.S.d2 + y.S.d3 * 2 + y.S.hr * 3 + y.S.con.LD) - (x.S.h * 2 + x.S.d2 + x.S.d3 * 2 + x.S.hr * 3 + x.S.con.LD)).slice(0, 3);
   return `<div class="scout">
     <div class="scoutHead"><b>${esc(g.opponent)}</b> <span class="muted">today${S.pa ? ` · ${S.h}-for-${S.ab} · ${S.k} K · ${S.bb + S.hbp} BB/HBP` : ''}</span></div>
-    <div class="secTitle">Who's hurting us</div>
-    ${hurt.length ? tipsHTML(hurt.map(x => ({ kind: 'bad', text: `<b>${esc(x.gr.name)}</b>: ${x.S.h}-for-${x.S.ab}${x.S.d2 + x.S.d3 + x.S.hr ? `, ${x.S.d2 + x.S.d3 + x.S.hr} XBH` : ''}${x.S.con.LD ? `, ${x.S.con.LD} line drive${x.S.con.LD > 1 ? 's' : ''}` : ''}` }))) : '<div class="muted small">Nobody has hurt us yet.</div>'}
+    <div class="secTitle">${g.scout ? "Who's hitting" : "Who's hurting us"}</div>
+    ${hurt.length ? tipsHTML(hurt.map(x => ({ kind: 'bad', text: `<b>${esc(x.gr.name)}</b>: ${x.S.h}-for-${x.S.ab}${x.S.d2 + x.S.d3 + x.S.hr ? `, ${x.S.d2 + x.S.d3 + x.S.hr} XBH` : ''}${x.S.con.LD ? `, ${x.S.con.LD} line drive${x.S.con.LD > 1 ? 's' : ''}` : ''}` }))) : `<div class="muted small">${g.scout ? 'No hits yet.' : 'Nobody has hurt us yet.'}</div>`}
     <div class="secTitle">Their lineup</div>
     ${groups.length ? hitterRowsTable(groups) : '<div class="muted">No at-bats yet.</div>'}
   </div>`;
@@ -250,8 +251,12 @@ function teamIndex() {
     if (!opps.has(k)) opps.set(k, { key: k, name: s.opponent, games: [] });
     opps.get(k).games.push(s);
   }
+  // teams with a roster but nothing charted yet (so notes and pop times can be kept before we see them)
+  for (const [k, r] of Object.entries(rosters).sort((a, b) => a[1].team.localeCompare(b[1].team))) {
+    if (!opps.has(k) && k !== settings.ourTeam) opps.set(k, { key: k, name: r.team, games: [] });
+  }
   const pitchers = new Map();
-  for (const g of allGames()) for (const p of g.pitchers) {
+  for (const g of ourGames()) for (const p of g.pitchers) {
     const k = norm(p.name);
     if (!pitchers.has(k)) pitchers.set(k, { key: k, name: p.name, n: 0 });
     pitchers.get(k).n += g.atBats.reduce((c, ab) => c + ab.pitches.filter(x => x.pid === p.id).length, 0);
@@ -262,7 +267,7 @@ function renderTeams(mode) {
   const T = ui.teams;
   const { opps, pitchers } = teamIndex();
   const scout = mode === 'scout';
-  if (scout ? !opps.length : !pitchers.length) return noGameHTML(scout ? 'No opponents charted yet. Every game you chart builds their scouting report here.' : 'No pitches charted yet. Every game you chart builds our pitchers’ reports here.');
+  if (scout ? !opps.length : !pitchers.length) return noGameHTML(scout ? 'No opponents yet. Every game you chart or scout builds their scouting report here, and every roster you load shows up here too.' : 'No pitches charted yet. Every game you chart builds our pitchers’ reports here.');
   const key = scout ? 'osel' : 'psel';
   if (scout && T.osel && !opps.some(o => o.key === (T.osel.t === 'hitter' ? norm(T.osel.opp) : T.osel.k))) T.osel = null;
   if (!T[key]) T[key] = scout ? { t: 'team', k: game && opps.some(o => o.key === norm(game.opponent)) ? norm(game.opponent) : opps[0].key } : { t: 'pitcher', k: 'all' };
@@ -271,7 +276,7 @@ function renderTeams(mode) {
   const oppsSide = () => opps.map(o => {
       const open = selTeam === o.key;
       const hitters = groupHitters(collect(o.games).abs).filter(gr => !isPlaceholder(gr.name)).sort((a, b) => a.slot - b.slot || a.name.localeCompare(b.name));
-      return `<button class="btn side ${sel.t === 'team' && sel.k === o.key ? 'on' : ''}" data-a="teamSel" data-t="team" data-k="${esc(o.key)}" data-search="${esc(o.key + ' ' + hitters.map(h => norm(h.name)).join(' '))}"><span class="ell"><b>${esc(o.name)}</b></span><span class="muted small">${o.games.length} g</span></button>
+      return `<button class="btn side ${sel.t === 'team' && sel.k === o.key ? 'on' : ''}" data-a="teamSel" data-t="team" data-k="${esc(o.key)}" data-search="${esc(o.key + ' ' + hitters.map(h => norm(h.name)).join(' '))}"><span class="ell"><b>${esc(o.name)}</b></span><span class="muted small">${o.games.length ? o.games.length + ' g' : 'roster'}</span></button>
         <div class="sideKids" ${open ? '' : 'data-collapsed'}>${hitters.map(h => `<button class="btn side kid ${sel.t === 'hitter' && sel.k === h.hkey ? 'on' : ''}" data-a="openHitter" data-k="${esc(h.hkey)}" data-opp="${esc(o.name)}" data-search="${esc(norm(h.name) + ' ' + o.key)}"><span class="ell">${h.slot < 99 ? h.slot + '. ' : ''}${esc(h.name)}</span><span class="muted small">${esc(h.bats)}</span></button>`).join('')}</div>`;
     }).join('') + '<div class="muted small qEmpty" hidden>Nothing matches.</div>';
   const side = scout ? `
@@ -294,8 +299,8 @@ function scopeSelect(change, value, options) {
 }
 function renderPitcherPage(pk, opps) {
   const T = ui.teams;
-  const gamesAll = sortGames(allGames());
-  const options = [['all', 'All games'], ...opps.map(o => ['opp:' + o.key, 'All vs ' + o.name]), ...gamesAll.map(g => ['game:' + g.id, `${fmtDate(g.date)} vs ${g.opponent}`])];
+  const gamesAll = sortGames(ourGames());
+  const options = [['all', 'All games'], ...opps.filter(o => o.games.some(g => !g.scout)).map(o => ['opp:' + o.key, 'All vs ' + o.name]), ...gamesAll.map(g => ['game:' + g.id, `${fmtDate(g.date)} vs ${g.opponent}`])];
   const sc = T.pscope;
   const games = sc === 'all' ? gamesAll : sc.startsWith('opp:') ? gamesAll.filter(g => norm(g.opponent) === sc.slice(4)) : gamesAll.filter(g => g.id === sc.slice(5));
   let precs = collect(games).pitches;
@@ -320,38 +325,115 @@ function renderTeamPage(tk, opps) {
   const o = opps.find(x => x.key === tk);
   if (!o) return '<div class="empty">Team not found.</div>';
   const T = ui.teams;
-  const options = [['all', `All ${o.games.length} games`], ...o.games.map(g => ['game:' + g.id, `${fmtDate(g.date)}`])];
-  const sc = T.tscope.startsWith('game:') && o.games.some(g => 'game:' + g.id === T.tscope) ? T.tscope : 'all';
-  const games = sc === 'all' ? o.games : o.games.filter(g => 'game:' + g.id === sc);
+  const nUs = o.games.filter(g => !g.scout).length, nSc = o.games.length - nUs;
+  const options = [['all', `All ${o.games.length} game${o.games.length === 1 ? '' : 's'}`]];
+  if (nUs && nSc) options.push(['us', `Games vs us (${nUs})`], ['scout', `Scouted (${nSc})`]);
+  options.push(...o.games.map(g => ['game:' + g.id, `${fmtDate(g.date)}${g.scout ? ' · scouted vs ' + g.scout.team : ''}`]));
+  const sc = options.some(x => x[0] === T.tscope) ? T.tscope : 'all';
+  const games = sc === 'all' ? o.games : sc === 'us' ? o.games.filter(g => !g.scout) : sc === 'scout' ? o.games.filter(g => g.scout) : o.games.filter(g => 'game:' + g.id === sc);
   const { abs, pitches } = collect(games);
+  const ours = ourP(pitches);
   const groups = groupHitters(abs).sort((a, b) => a.slot - b.slot || a.name.localeCompare(b.name));
   const S = hitterSummary(abs);
-  const nk = teamNoteKey(o.name);
-  return `<div class="pageHead"><h2>${esc(o.name)}</h2><div class="row noprint">${scopeSelect('teamTScope', sc, options)}
-      <button class="btn sm primary" data-a="openCard" data-t="${esc(o.name)}">Dugout card</button><button class="btn sm" data-a="rosterOpen" data-t="${esc(o.name)}">Roster</button><button class="btn sm" data-a="exportTeam" data-k="${esc(o.key)}">Excel for ${esc(o.name)}</button></div></div>
+  const head = `<div class="pageHead"><h2>${esc(o.name)}</h2><div class="row noprint">${o.games.length ? scopeSelect('teamTScope', sc, options) : ''}
+      <button class="btn sm primary" data-a="openCard" data-t="${esc(o.name)}" ${o.games.length ? '' : 'disabled'}>Dugout card</button><button class="btn sm" data-a="rosterOpen" data-t="${esc(o.name)}">Roster</button>${o.games.length ? `<button class="btn sm" data-a="exportTeam" data-k="${esc(o.key)}">Excel for ${esc(o.name)}</button>` : ''}</div></div>`;
+  const theirs = theirPitchersHTML(o);
+  if (!o.games.length) {
+    return `${head}
+    <div class="card"><p class="muted" style="margin:0">Nothing charted on ${esc(o.name)} yet. Their numbers fill in when you play them or <b>scout one of their games</b> (Home → Scout a game).</p></div>
+    ${theirs}
+    ${teamInfoHTML(o)}`;
+  }
+  return `${head}
+    ${nSc && sc === 'all' ? `<div class="srcLine">From <b>${nUs} game${nUs === 1 ? '' : 's'} vs us</b> and <b>${nSc} scouted</b>.</div>` : ''}
     ${statBoxes([['Games', games.length], ['PA', S.pa], ['AVG', avg3(S.h, S.ab)], ['K', S.k], ['BB/HBP', S.bb + S.hbp], ['XBH', S.d2 + S.d3 + S.hr], ['GB%', pctStr(S.con.GB, S.ipN)], ['1st-pitch swing', pctStr(S.fpSwing, S.fpN)], ['Whiff%', pctStr(S.whiffs, S.swings)]])}
     <div class="card"><h2>Hitters</h2><p class="muted small noprint">Tap a hitter for the full scouting card.</p>${hitterRowsTable(groups, { link: true })}</div>
-    <div class="card"><h2>How each of our pitches did vs them</h2>${pitcherPitchTable(byPitch(pitches))}</div>
+    <div class="card"><h2>How each of our pitches did vs them</h2>${nSc ? '<p class="muted small">Only games vs us.</p>' : ''}${ours.length ? pitcherPitchTable(byPitch(ours)) : '<div class="muted">No games vs us in this selection.</div>'}</div>
+    ${theirs}
     <div class="grid2">
       <div class="card"><h2>Team spray</h2>${sprayBlock(abs, 'sprayMid')}</div>
-      <div class="card"><h2>Team notes</h2>
-        <textarea class="note" data-note="${esc(nk)}" style="min-height:200px; margin-top:10px" placeholder="Bunts a lot, runs on first move…">${esc(notes[nk] || '')}</textarea></div>
+      ${teamInfoHTML(o)}
     </div>
     <div class="printOnly">${groups.filter(gr => !isPlaceholder(gr.name)).map(gr => {
-      const precs = pitches.filter(x => x.hkey === gr.hkey);
+      const precs = ours.filter(x => x.hkey === gr.hkey);
       return `<div class="card printCard"><h2>${gr.slot < 99 ? gr.slot + '. ' : ''}${esc(gr.name)} <span class="tag">${esc(gr.bats)}</span></h2>
         <div class="printGrid">${sprayBlock(gr.recs, 'sprayPrint')}<div>${scoutHTML(gr.recs, precs)}</div></div></div>`;
     }).join('')}</div>`;
+}
+// Team info: catcher pop times (average, best) and the team notes
+function popGroups(tk) {
+  const list = ((teamInfo[tk] || {}).pops || []);
+  const m = new Map();
+  for (const p of list) {
+    const k = norm(p.name);
+    if (!m.has(k)) m.set(k, { name: p.name, num: p.num || '', list: [] });
+    const e = m.get(k); e.list.push(p); if (p.num) e.num = p.num;
+  }
+  return [...m.values()].map(e => {
+    const ts = e.list.map(p => p.t);
+    return Object.assign(e, { avg: ts.reduce((a, b) => a + b, 0) / ts.length, best: Math.min(...ts), last: e.list.map(p => p.date).sort().slice(-1)[0] });
+  }).sort((a, b) => b.list.length - a.list.length || a.name.localeCompare(b.name));
+}
+function teamInfoHTML(o) {
+  const nk = teamNoteKey(o.name);
+  const groups = popGroups(o.key);
+  const r = getRoster(o.name);
+  const players = r ? r.players.slice().sort((a, b) => (/\bC\b/i.test(b.pos || '') - /\bC\b/i.test(a.pos || '')) || a.name.localeCompare(b.name)) : [];
+  const lastName = ((teamInfo[o.key] || {}).pops || []).slice(-1).map(p => p.name)[0] || (players[0] && /\bC\b/i.test(players[0].pos || '') ? players[0].name : '');
+  const rows = groups.map(e => `<tr><td class="tl"><b>${e.num ? '#' + esc(e.num) + ' ' : ''}${esc(e.name)}</b></td><td class="big">${e.avg.toFixed(2)}</td><td>${e.best.toFixed(2)}</td><td>${e.list.length}</td><td>${esc(fmtDate(e.last))}</td></tr>
+      <tr class="popTimes"><td colspan="5">${e.list.map(p => `<button class="popT" data-a="popDel" data-t="${esc(o.key)}" data-id="${esc(p.id)}" title="Tap to remove">${p.t.toFixed(2)}</button>`).join('')}</td></tr>`).join('');
+  return `<div class="card teamInfo"><h2>Team info</h2>
+    <div class="secTitle">Catcher pop times</div>
+    ${rows ? `<div class="tblWrap"><table class="t popTbl"><tr><th class="tl">Catcher</th><th>Avg</th><th>Best</th><th>Throws</th><th>Last</th></tr>${rows}</table></div><p class="muted small noprint" style="margin:4px 0 0">Tap a time to remove it.</p>` : '<p class="muted small" style="margin:0">No pop times yet.</p>'}
+    <div class="popAdd noprint">
+      <input class="inp" id="popName" list="popList" placeholder="Catcher" value="${esc(lastName)}" autocapitalize="words" autocomplete="off" autocorrect="off" />
+      <input class="inp" id="popTime" placeholder="2.05" inputmode="decimal" autocomplete="off" enterkeyhint="done" />
+      <button class="btn primary" data-a="popAdd" data-t="${esc(o.key)}" data-n="${esc(o.name)}">Add time</button>
+      <datalist id="popList">${players.map(p => `<option value="${esc(p.name)}">${p.num ? '#' + esc(p.num) : ''} ${esc(p.pos || '')}</option>`).join('')}</datalist>
+    </div>
+    <div class="secTitle" style="margin-top:14px">Notes</div>
+    <textarea class="note" data-note="${esc(nk)}" style="min-height:140px" placeholder="Bunts a lot, runs on first move…">${esc(notes[nk] || '')}</textarea>
+  </div>`;
+}
+// Their pitchers: only from games we scouted (when we play a team we chart our pitchers, not theirs)
+function theirPitcherRecs(tk) {
+  const games = allGames().filter(g => g.scout && norm(g.scout.team) === tk);
+  return collect(games).pitches;
+}
+function theirPitchersHTML(o) {
+  const precs = theirPitcherRecs(o.key);
+  if (!precs.length) return '';
+  const by = new Map();
+  for (const x of precs) { if (!by.has(x.pkey)) by.set(x.pkey, []); by.get(x.pkey).push(x); }
+  const typed = list => list.filter(x => SCOUT_CODES.includes(x.p.code));
+  const goTo = list => { const t = typed(list); if (!t.length) return '—'; const top = SCOUT_CODES.map(k => [k, t.filter(x => x.p.code === k).length]).sort((a, b) => b[1] - a[1])[0]; return `${top[0]} ${pct(top[1], t.length)}%`; };
+  const rows = [...by.entries()].sort((a, b) => b[1].length - a[1].length).map(([k, list]) => {
+    const P = pitcherSummary(list), t = typed(list);
+    return `<tr class="click" data-a="theirPitcher" data-t="${esc(o.key)}" data-k="${esc(k)}"><td class="tl"><b>${esc(list[0].pname)}</b></td><td>${P.games}</td><td>${P.n}</td><td>${pctStr(P.strikes, P.n)}</td>
+      ${SCOUT_CODES.map(c => `<td>${pctStr(t.filter(x => x.p.code === c).length, t.length)}</td>`).join('')}<td>${P.k}</td><td>${P.bb + P.hbp}</td>
+      <td>${goTo(list.filter(x => x.p.s > x.p.b))}</td><td>${goTo(list.filter(x => x.p.s === 2))}</td></tr>`;
+  });
+  return `<div class="card"><h2>Their pitchers</h2><p class="muted small">From scouted games only (we don't chart their pitchers when we play them). Pitch types as seen from the stands; FB / Breaking / CH are shares of the pitches with a type.</p>
+    ${table(['Pitcher', 'Games', 'Pitches', 'Strike%', 'FB', 'Breaking', 'CH', 'K', 'BB/HBP', 'When ahead', '2 strikes'], rows)}
+    <p class="muted small noprint" style="margin:6px 0 0">Tap a pitcher for what he throws in each count.</p></div>`;
+}
+function theirPitcherDetailHTML(tk, pk) {
+  const precs = theirPitcherRecs(tk).filter(x => x.pkey === pk);
+  if (!precs.length) return '<div class="muted">No pitches.</div>';
+  const P = pitcherSummary(precs);
+  return `${statBoxes([['Pitches', P.n], ['Strike%', pctStr(P.strikes, P.n)], ['1st-pitch K%', pctStr(P.fpS, P.fpN)], ['Batters', P.bf], ['K', P.k], ['BB/HBP', P.bb + P.hbp], ['Hits', P.h], ['Whiff%', pctStr(P.whiffs, P.swings)]])}
+    <div class="secTitle">What he throws in each count</div>${mixTable(precs)}
+    <div class="secTitle">How each pitch did</div>${pitcherPitchTable(byPitch(precs))}`;
 }
 function renderHitterPage(hk, oppName) {
   const T = ui.teams;
   const games = teamGames(oppName);
   const { abs, pitches } = collect(games);
   let recs = abs.filter(r => r.hkey === hk);
-  let precs = pitches.filter(x => x.hkey === hk);
+  let precs = ourP(pitches).filter(x => x.hkey === hk);
   if (!recs.length) return '<div class="empty">No at-bats for this hitter.</div>';
   const gameIds = [...new Set(recs.map(r => r.g.id))];
-  const options = [['all', 'All games vs ' + oppName], ...sortGames(gameIds.map(id => loadGame(id)).filter(Boolean)).map(g => ['game:' + g.id, fmtDate(g.date)])];
+  const options = [['all', 'All games vs ' + oppName], ...sortGames(gameIds.map(id => loadGame(id)).filter(Boolean)).map(g => ['game:' + g.id, fmtDate(g.date) + (g.scout ? ' · scouted vs ' + g.scout.team : '')])];
   const sc = options.some(o => o[0] === T.hscope) ? T.hscope : 'all';
   if (sc !== 'all') { recs = recs.filter(r => 'game:' + r.g.id === sc); precs = precs.filter(x => 'game:' + x.g.id === sc); }
   const r0 = recs[recs.length - 1] || abs.find(r => r.hkey === hk);
@@ -370,11 +452,12 @@ function renderHitterPage(hk, oppName) {
 
 /* ---------------- Excel workbook ---------------- */
 function buildWorkbook(games, scopeLabel) {
-  const { abs, pitches } = collect(sortGames(games).reverse());
+  const { abs, pitches: allP } = collect(sortGames(games).reverse());
+  const pitches = ourP(allP);   // pitcher and pitch-type tabs: our pitchers only
   const sheets = [];
   sheets.push({ name: 'Read me', rows: [
     ['Dugout Spray export', ''],
-    ['Scope', scopeLabel], ['Exported', new Date().toLocaleString()], ['Games', games.length], ['Pitches', pitches.length], ['', ''],
+    ['Scope', scopeLabel], ['Exported', new Date().toLocaleString()], ['Games', games.length], ['Pitches', allP.length], ['', ''],
     ['Tab', 'What it shows'],
     ['Games', 'One row per game: pitches, batters faced, K, BB, hits allowed'],
     ['Pitchers', 'Each of our pitchers: strike%, first-pitch strike%, K, BB, hits, whiff%'],
@@ -385,14 +468,15 @@ function buildWorkbook(games, scopeLabel) {
     ['Hitter vs pitch', 'Each hitter × pitch type: seen, swings, misses, hits, outs'],
     ['At-bats', 'Every at-bat with full pitch sequence and result'],
     ['Pitches', 'Every pitch: count, pitch, result, and how the at-bat ended (raw data)'],
+    ['Scouted games', 'Games between two other teams: their hitters are in Hitters, At-bats and Pitches (marked Scouted); pitcher and pitch-type tabs are our pitchers only'],
     ['', ''], ['Tip', 'In Google Sheets use Data → Create a filter, or Insert → Pivot table on the Pitches or Pitch mix tabs.']
   ] });
   // Games
   sheets.push({ name: 'Games', rows: [['Date', 'Opponent', 'Our pitchers', 'Pitches', 'Strike%', 'Batters', 'K', 'BB', 'HBP', 'Hits', 'Final']].concat(
     sortGames(games).map(g => {
-      const ps = pitches.filter(x => x.g.id === g.id);
+      const ps = allP.filter(x => x.g.id === g.id);
       const P = pitcherSummary(ps);
-      return [g.date, g.opponent, g.pitchers.map(p => p.name).join(', '), P.n, pct(P.strikes, P.n), P.bf, P.k, P.bb, P.hbp, P.h, g.endedAt ? 'Yes' : ''];
+      return [g.date, g.scout ? `${g.opponent} (scouted vs ${g.scout.team})` : g.opponent, (g.scout ? 'Theirs: ' : '') + g.pitchers.map(p => p.name).join(', '), P.n, pct(P.strikes, P.n), P.bf, P.k, P.bb, P.hbp, P.h, g.endedAt ? 'Yes' : ''];
     })) });
   // Pitchers
   const pkeys = [...new Set(pitches.map(x => x.pkey))];
@@ -445,22 +529,22 @@ function buildWorkbook(games, scopeLabel) {
   for (const gr of groups) for (const t of byPitch(pitches.filter(x => x.hkey === gr.hkey))) hv.push([gr.opp, gr.name, t.code, t.n, t.SS + t.F + t.X, t.SS, t.F, t.CS, t.B, t.ipEnd, t.hits, t.outs, t.k]);
   sheets.push({ name: 'Hitter vs pitch', rows: hv });
   // At-bats
-  const ar = [['Date', 'Opponent', 'Inning', 'Pitcher', 'Slot', 'Hitter', 'Pos', 'Bats', 'Pitches', 'Sequence', 'Final count', 'Final pitch', 'Result', 'Contact', 'In-play result', 'Direction', 'Spray X', 'Spray Y']];
+  const ar = [['Date', 'Batting team', 'Inning', 'Pitcher', 'Slot', 'Hitter', 'Pos', 'Bats', 'Pitches', 'Sequence', 'Final count', 'Final pitch', 'Result', 'Contact', 'In-play result', 'Direction', 'Spray X', 'Spray Y', 'Scouted']];
   for (const r of abs) {
     const ab = r.ab, e = ab.end || {};
     const [b, s] = countAfter(ab);
     ar.push([r.g.date, r.opp, ab.inning, r.pname, r.g.order.indexOf(ab.batterId) + 1 || '', r.hname, r.pos, r.bats, ab.pitches.length,
       ab.pitches.map(p => `${p.code}-${PR_SHORT[p.r]}`).join(' '), ab.pitches.length ? `${ab.pitches[ab.pitches.length - 1].b}-${ab.pitches[ab.pitches.length - 1].s}` : `${b}-${s}`,
       lastCode(ab), endLabel(ab), e.contact || '', e.type === 'IP' ? e.result : '', e.spray ? sprayDir(e.spray, r.bats) : '',
-      e.spray ? Math.round(e.spray.x * 1000) / 1000 : '', e.spray ? Math.round(e.spray.y * 1000) / 1000 : '']);
+      e.spray ? Math.round(e.spray.x * 1000) / 1000 : '', e.spray ? Math.round(e.spray.y * 1000) / 1000 : '', r.g.scout ? 'Yes' : '']);
   }
   sheets.push({ name: 'At-bats', rows: ar });
   // Pitches
-  const pr2 = [['Date', 'Opponent', 'Inning', 'Pitcher', 'Hitter', 'Bats', 'Pitch # in AB', 'Count', 'Balls', 'Strikes', 'Pitch', 'Result', 'Strike?', 'Swing?', 'Ended AB?', 'AB result', 'Contact']];
-  for (const x of pitches) {
+  const pr2 = [['Date', 'Batting team', 'Inning', 'Pitcher', 'Hitter', 'Bats', 'Pitch # in AB', 'Count', 'Balls', 'Strikes', 'Pitch', 'Result', 'Strike?', 'Swing?', 'Ended AB?', 'AB result', 'Contact', 'Scouted']];
+  for (const x of allP) {
     const e = x.last && x.ab.end ? x.ab.end : null;
     pr2.push([x.g.date, x.g.opponent, x.ab.inning, x.pname, x.rec.hname, x.bats, x.i + 1, `${x.p.b}-${x.p.s}`, x.p.b, x.p.s, x.p.code, PR_LABEL[x.p.r],
-      isStrike(x.p.r) ? 1 : 0, SWING.has(x.p.r) ? 1 : 0, e ? 1 : 0, e ? endLabel(x.ab) : '', e && e.contact ? e.contact : '']);
+      isStrike(x.p.r) ? 1 : 0, SWING.has(x.p.r) ? 1 : 0, e ? 1 : 0, e ? endLabel(x.ab) : '', e && e.contact ? e.contact : '', x.g.scout ? 'Yes' : '']);
   }
   sheets.push({ name: 'Pitches', rows: pr2 });
   return buildXlsx(sheets);
@@ -472,13 +556,15 @@ function buildWorkbook(games, scopeLabel) {
 function dugoutCardHTML(oppName) {
   const games = sortGames(teamGames(oppName));
   if (!games.length) return '<div class="empty">No games charted vs this team yet.</div>';
-  const { abs, pitches } = collect(games);
+  const { abs } = collect(games);
+  const pitches = ourP(collect(games).pitches);   // pitch types: games vs us only
+  const nSc = games.filter(g => g.scout).length;
   const T = hitterSummary(abs);
   const allBy = byPitch(pitches);
   const best = allBy.filter(t => t.n >= 8).sort((a, b) => (b.outs - b.hits * 2 + b.SS) - (a.outs - a.hits * 2 + a.SS)).slice(0, 2).filter(t => t.outs > 0);
   const hurt = allBy.filter(t => t.hits >= 2).sort((a, b) => b.hits - a.hits).slice(0, 2);
   const team = `<div class="dcTeam">
-      <div><div class="k">As a lineup vs us</div><div class="v">${avg3(T.h, T.ab)} AVG · ${pctStr(T.k, T.pa)} K · ${pctStr(T.bb + T.hbp, T.pa)} BB</div></div>
+      <div><div class="k">${nSc ? 'As a lineup (all games)' : 'As a lineup vs us'}</div><div class="v">${avg3(T.h, T.ab)} AVG · ${pctStr(T.k, T.pa)} K · ${pctStr(T.bb + T.hbp, T.pa)} BB</div></div>
       <div><div class="k">First pitch</div><div class="v">${T.fpN ? `Swing ${pctStr(T.fpSwing, T.fpN)} of the time` : '—'}</div></div>
       <div><div class="k">Works best vs them</div><div class="v">${best.map(t => `${esc(t.code)} <span class="dim">(${t.outs} outs, ${t.SS} whiffs)</span>`).join(' · ') || '—'}</div></div>
       <div><div class="k">They've hit</div><div class="v">${hurt.map(t => `${esc(t.code)} <span class="dim">(${t.hits} hits)</span>`).join(' · ') || '—'}</div></div>
@@ -534,12 +620,12 @@ function dugoutCardHTML(oppName) {
   const dates = games.map(g => fmtDate(g.date)).reverse().join(', ');
   const pa = abs.filter(r => r.ab.end && r.ab.end.type !== 'NR').length;
   return `<div class="dcard">
-    <div class="dcHead"><div><h1>${esc(oppName)}</h1><div class="sub">Dugout card · ${games.length} game${games.length > 1 ? 's' : ''} charted (${esc(dates)}) · ${pa} plate appearances</div></div>
+    <div class="dcHead"><div><h1>${esc(oppName)}</h1><div class="sub">Dugout card · ${games.length} game${games.length > 1 ? 's' : ''} charted${nSc ? ` (${nSc} scouted)` : ''} (${esc(dates)}) · ${pa} plate appearances</div></div>
       <div class="right">Printed ${esc(fmtDate(todayISO()))}<br>Dugout Spray</div></div>
     ${team}
     <table class="dc">
       <colgroup><col style="width:3.5%"><col style="width:15%"><col style="width:7.5%"><col style="width:8.5%"><col style="width:13%"><col><col style="width:14.5%"><col style="width:14.5%"></colgroup>
-      <thead><tr><th></th><th>Hitter</th><th>vs us</th><th>Spray</th><th>Type</th><th>Get him out</th><th>Watch out</th><th>Notes</th></tr></thead>
+      <thead><tr><th></th><th>Hitter</th><th>${nSc ? 'Line' : 'vs us'}</th><th>Spray</th><th>Type</th><th>Get him out</th><th>Watch out</th><th>Notes</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     ${also}
@@ -559,7 +645,7 @@ const PR_CGROUPS = [
 ];
 const prReached = ab => !!(ab.end && (isHit(ab) || ab.end.type === 'BB' || ab.end.type === 'HBP' || ab.end.type === 'CI' || (ab.end.type === 'IP' && ab.end.result === 'ROE')));
 // Games our pitcher (by name) threw in, newest first
-function pitcherGames(pk) { return sortGames(allGames().filter(g => g.pitchers.some(p => norm(p.name) === pk) && g.atBats.some(a => a.pitches.some(p => norm(pitcherName(g, p.pid)) === pk)))); }
+function pitcherGames(pk) { return sortGames(ourGames().filter(g => g.pitchers.some(p => norm(p.name) === pk) && g.atBats.some(a => a.pitches.some(p => norm(pitcherName(g, p.pid)) === pk)))); }
 // Every number on the report for one pitcher over a set of games.
 // Batters (and their results) belong to whoever threw the last pitch of the at-bat.
 function pitcherReportData(games, pk) {

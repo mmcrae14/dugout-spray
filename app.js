@@ -27,6 +27,39 @@ function mutate(label, fn) {
   pushUndo(label);
   fn(game);
   saveGame(game);
+  if (ui.halfDone) { ui.halfDone = false; nextHalfAfterOuts(); }
+  render();
+}
+/* ---------------- scouted games: half innings ----------------
+   Each batting team is its own linked game. Half index H = 2 × (inning − 1) + (0 top / 1 bottom). */
+function enterHalf(g) {
+  game = g;
+  lsSet(K.current, g.id);
+  ui.code = ui.res = null;
+  ui.flow = null;
+  restoreFlow();
+}
+function nextHalfAfterOuts() {
+  const g = game, o = scoutOther(g);
+  if (!o) return;
+  const H = 2 * (g.inning - 2) + (g.scout.side === 'away' ? 0 : 1) + 1;
+  o.inning = Math.floor(H / 2) + 1; o.outs = 0;
+  saveGame(o);
+  enterHalf(o);
+  toast(`${halfLabel(o)} · ${o.opponent} batting · Up: ${hitter(o, curBid(o)).name}`);
+}
+function switchHalf(dir) {
+  const g = game, o = scoutOther(g);
+  if (!o) { toast("Can't find the other team's half of this game"); return; }
+  const H = 2 * (g.inning - 1) + (g.scout.side === 'away' ? 0 : 1) + dir;
+  if (H < 0) return;
+  pushUndo('Half inning');
+  if (dir > 0) g.inning++;
+  g.outs = 0;
+  saveGame(g);
+  o.inning = Math.floor(H / 2) + 1; o.outs = 0;
+  saveGame(o);
+  enterHalf(o);
   render();
 }
 function undo() {
@@ -70,8 +103,8 @@ function tapResult(r) {
   render();
 }
 function tryCommit() {
-  if (!ui.code || !ui.res) return;
-  const code = ui.code, r = ui.res;
+  if (!ui.res || (!ui.code && !(game && game.scout))) return;   // scouting: the pitch type is optional
+  const code = ui.code || UNKNOWN, r = ui.res;
   ui.code = ui.res = null;
   logPitch(code, r);
 }
@@ -99,13 +132,18 @@ function finishAB(g, ab, end) {
   let msg = `${who}: ${endLabel(ab)}${ab.pitches.length ? ' on ' + lastCode(ab) : ''}`;
   if (end.type === 'NR') {
     g.inning++; g.outs = 0;
+    if (g.scout) { ui.halfDone = true; toast(msg); return; }
     toast(`${msg} · ${inningLabel(g.inning)} inning — ${who} leads off`);
     return;
   }
   const idx = g.order.indexOf(ab.batterId);
   if (idx >= 0) g.curSlot = (idx + 1) % g.order.length;
   g.outs += outsOn(ab);
-  if (g.outs >= 3) { g.inning++; g.outs = 0; msg += ` · 3 outs → ${inningLabel(g.inning)}`; }
+  if (g.outs >= 3) {
+    g.inning++; g.outs = 0;
+    if (g.scout) { ui.halfDone = true; toast(msg + ' · 3 outs'); return; }
+    msg += ` · 3 outs → ${inningLabel(g.inning)}`;
+  }
   msg += ` · Up: ${hitter(g, curBid(g)).name}`;
   toast(msg);
 }
@@ -173,10 +211,11 @@ function renderTop() {
   const outs = [0, 1, 2].map(i => `<i class="${i < g.outs ? 'on' : ''}"></i>`).join('');
   return `
     ${home}
-    <button class="btn sm gameBtn" data-a="editGame"><span class="ell">vs ${esc(g.opponent)} · ${esc(fmtDate(g.date))}</span></button>
+    ${g.scout ? '<span class="scoutBadge">SCOUTING</span>' : ''}
+    <button class="btn sm gameBtn" data-a="editGame"><span class="ell">${g.scout ? esc(scoutTitle(g)) : 'vs ' + esc(g.opponent)} · ${esc(fmtDate(g.date))}</span></button>
     <div class="innBox">
       <button class="btn sm ghost" data-a="inning" data-d="-1" aria-label="Previous inning">‹</button>
-      <span class="lbl">${inningLabel(g.inning)}</span>
+      <span class="lbl">${g.scout ? esc(halfLabel(g)) : inningLabel(g.inning)}</span>
       <button class="btn sm ghost" data-a="inning" data-d="1" aria-label="Next inning">›</button>
       <button class="btn sm ghost outs" data-a="outs" aria-label="Outs">${outs}</button>
     </div>
@@ -202,11 +241,11 @@ function homeGameHTML() {
       <div class="hStack">
         <div class="hLive muted">GAME DAY</div>
         <h1>${index.length ? 'Ready for the next one' : 'Chart your first game'}</h1>
-        <div class="hSit">${last ? `Last game: vs ${esc(last.opponent)}, ${esc(fmtDate(last.date))}${last.endedAt ? ' · final' : ''}` : 'Load the opponent’s roster first, then start the game.'}</div>
+        <div class="hSit">${last ? `Last game: ${last.scout ? 'scouted ' + esc(scoutTitle(last)) : 'vs ' + esc(last.opponent)}, ${esc(fmtDate(last.date))}${last.endedAt ? ' · final' : ''}` : 'Load the opponent’s roster first, then start the game.'}</div>
       </div>
       <div class="hGo">
         <button class="btn primary big" data-a="newGame">Start a new game</button>
-        ${g ? `<button class="hAlt" data-a="tab" data-v="chart">Open the last game</button>` : ''}
+        <div class="row hAlts">${g ? `<button class="hAlt" data-a="tab" data-v="chart">Open the last game</button>` : ''}<button class="hAlt" data-a="scoutGame">Scout a game</button></div>
       </div>
     </section>`;
   }
@@ -221,20 +260,20 @@ function homeGameHTML() {
   const due = [0, 1, 2].slice(0, n).map(k => hitter(g, g.order[(g.curSlot + k) % n]));
   return `<section class="hHero">${field}
     <div class="hStack">
-      <div class="hLive"><i></i>GAME IN PROGRESS</div>
-      <h1 class="ell">vs ${esc(g.opponent)}</h1>
-      <div class="hSit">${inningLabel(g.inning)} inning · ${h.num ? '#' + esc(h.num) + ' ' : ''}${esc(h.name)} up · ${b}-${s}</div>
+      <div class="hLive"><i></i>${g.scout ? 'SCOUTING IN PROGRESS' : 'GAME IN PROGRESS'}</div>
+      <h1 class="ell">${g.scout ? esc(scoutTitle(g)) : 'vs ' + esc(g.opponent)}</h1>
+      <div class="hSit">${g.scout ? esc(halfLabel(g)) + ' · ' + esc(g.opponent) + ' batting' : inningLabel(g.inning) + ' inning'} · ${h.num ? '#' + esc(h.num) + ' ' : ''}${esc(h.name)} up · ${b}-${s}</div>
       <div class="hNums">
         <div><b>${P.n}</b><span>Pitches</span></div>
         <div><b>${pctStr(P.strikes, P.n)}</b><span>Strikes</span></div>
         <div><b>${S.k}</b><span>K</span></div>
-        <div><b>${S.h}-for-${S.ab}</b><span>Them</span></div>
+        <div><b>${S.h}-for-${S.ab}</b><span>${g.scout ? 'Hitters' : 'Them'}</span></div>
       </div>
       <div class="hDue"><div class="lab">DUE UP</div><div class="row2">${due.map(x => `<div class="p">${x.num ? `<em>#${esc(x.num)}</em>` : ''}${esc(shortName(x.name))}</div>`).join('')}</div></div>
     </div>
     <div class="hGo">
-      <button class="btn primary big" data-a="tab" data-v="chart">Resume game</button>
-      <div class="row hAlts"><button class="hAlt" data-a="endGame">Mark final &amp; back up</button><button class="hAlt" data-a="newGame">Start a different game</button></div>
+      <button class="btn primary big" data-a="tab" data-v="chart">${g.scout ? 'Resume scouting' : 'Resume game'}</button>
+      <div class="row hAlts"><button class="hAlt" data-a="endGame">Mark final &amp; back up</button><button class="hAlt" data-a="newGame">Start a different game</button><button class="hAlt" data-a="scoutGame">Scout a game</button></div>
     </div>
   </section>`;
 }
@@ -256,9 +295,9 @@ function renderHome() {
     <div class="hGrid">
       ${homeGameHTML()}
       <div class="hSecs">
-        ${sec('scout', 'rgb(96,165,250)', `Game plans · ${plural(opps.length, 'team')} charted`)}
+        ${sec('scout', 'rgb(96,165,250)', `Game plans · ${plural(opps.filter(o => o.games.length).length, 'team')} charted`)}
         ${sec('pitchers', 'rgb(34,197,94)', `Mix, results, reports · ${plural(pitchers.length, 'pitcher')}`)}
-        ${sec('data', 'rgb(192,132,252)', `${plural(nR, 'roster')} · ${plural(index.length, 'saved game')} · backup`)}
+        ${sec('data', 'rgb(192,132,252)', `${plural(nR, 'roster')} · ${plural(index.filter(s => !(s.scout && s.scout.side === 'home')).length, 'saved game')} · backup`)}
       </div>
     </div>
     <div class="hFoot">
@@ -319,12 +358,12 @@ function renderChart() {
   const hPrecs = tP.filter(x => x.hkey === key);
   const pastRecs = hRecs.filter(r => r.g.id !== g.id && r.ab.end);
   const noteText = notes[hitterNoteKey(g.opponent, h.name)];
-  const plan = scoutPlan(hRecs, hPrecs);
-  const firstTip = plan.tips.find(t => t.kind !== 'muted');
+  const plan = scoutPlan(hRecs, ourP(hPrecs));
+  const firstTip = g.scout ? null : plan.tips.find(t => t.kind !== 'muted');
 
   let leftMain;
   if (ui.leftView !== 'spray' && !ui.flow) {
-    const body = ui.leftView === 'pitcher' ? pitcherScoutHTML(g) : ui.leftView === 'team' ? teamScoutHTML(g) : hitterScoutHTML(hRecs, hPrecs);
+    const body = ui.leftView === 'pitcher' ? pitcherScoutHTML(g) : ui.leftView === 'team' ? teamScoutHTML(g) : hitterScoutHTML(hRecs, ourP(hPrecs));
     leftMain = `<div class="fieldWrap scoutWrap" data-keep="scout-${ui.leftView}">${body}</div>`;
   } else {
     const dots = [];
@@ -378,14 +417,14 @@ function renderChart() {
   let controls;
   if (ui.flow) controls = renderInPlay();
   else {
-    const codes = settings.codes.concat([UNKNOWN]);
-    let hint = 'Tap the pitch and the result, in either order.';
+    const codes = g.scout ? SCOUT_CODES.concat([UNKNOWN]) : settings.codes.concat([UNKNOWN]);
+    let hint = g.scout ? 'Tap the pitch if you can tell, then the result.' : 'Tap the pitch and the result, in either order.';
     if (ui.code) hint = `<b>${esc(ui.code)}</b> picked — now tap the result.`;
     if (ui.res) hint = `<b>${PR_LABEL[ui.res]}</b> picked — now tap the pitch.`;
     controls = `
       <div class="card">
-        <div class="secTitle">Pitch</div>
-        <div class="codes">${codes.map(c => `<button class="btn ${ui.code === c ? 'on' : ''}" data-a="code" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+        <div class="secTitle">Pitch${g.scout ? ' · optional' : ''}</div>
+        <div class="codes${g.scout ? ' scoutCodes' : ''}">${codes.map(c => `<button class="btn ${ui.code === c ? 'on' : ''}" data-a="code" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
       </div>
       <div class="card">
         <div class="secTitle">Result</div>
@@ -402,7 +441,7 @@ function renderChart() {
       <div class="countBox">
         <div class="cnt"><span class="b">${b}</span>-<span class="s">${s}</span></div>
         <div class="bs"><span class="ball">B ${balls}</span><span class="strk">S ${strikes}</span></div>
-        <div class="pcLine ell">${esc(pitcherName(g, g.pitcherId))} · ${pc} pitches today</div>
+        <div class="pcLine ell">${esc(pitcherName(g, g.pitcherId))}${g.scout ? ` (${esc(g.scout.team)})` : ''} · ${pc} pitches today</div>
       </div>
       <div class="todayCnt ell">${tallyStr ? `At ${b}-${s} today: ${tallyStr}` : `No pitches at ${b}-${s} yet today`}</div>
     </div>
@@ -448,7 +487,7 @@ function renderInPlay() {
 /* ---------------- games / backup / export ---------------- */
 function exportScopes() {
   const list = [];
-  if (game) list.push(['game', `This game (vs ${game.opponent}, ${fmtDate(game.date)})`]);
+  if (game) list.push(['game', `This game (${game.scout ? 'scouted ' + scoutTitle(game) : 'vs ' + game.opponent}, ${fmtDate(game.date)})`]);
   if (game) list.push(['opp:' + norm(game.opponent), `All games vs ${game.opponent}`]);
   list.push(['all', `Every game (${index.length})`]);
   const seen = new Set(game ? [norm(game.opponent)] : []);
@@ -456,7 +495,11 @@ function exportScopes() {
   return list;
 }
 function gamesForExport(scope) {
-  if (scope === 'game' && game) return { games: [game], label: `vs ${game.opponent} ${game.date}`, slug: `${game.date}-${norm(game.opponent)}` };
+  if (scope === 'game' && game) {
+    const o = scoutOther(game);
+    if (o) return { games: [game, o], label: `Scouted ${scoutTitle(game)} ${game.date}`, slug: `${game.date}-scouted-${norm(scoutTitle(game))}` };
+    return { games: [game], label: `vs ${game.opponent} ${game.date}`, slug: `${game.date}-${norm(game.opponent)}` };
+  }
   if (scope.startsWith('opp:')) {
     const k = scope.slice(4);
     const gs = allGames().filter(g => norm(g.opponent) === k);
@@ -467,14 +510,20 @@ function gamesForExport(scope) {
 }
 function renderGames() {
   const sorted = sortGames(index);
-  const rows = sorted.map(s => `<div class="gameRow ${game && game.id === s.id ? 'cur' : ''}">
+  const ids = new Set(index.map(x => x.id));
+  const isCur = s => game && (game.id === s.id || (s.scout && game.id === s.scout.other));
+  const rows = sorted.filter(s => !(s.scout && s.scout.side === 'home' && ids.has(s.scout.other))).map(s => {
+    const o = s.scout ? index.find(x => x.id === s.scout.other) : null;
+    const abs = s.abs + (o ? o.abs : 0), pitches = s.pitches + (o ? o.pitches : 0);
+    return `<div class="gameRow ${isCur(s) ? 'cur' : ''}">
       <div class="info">
-        <div class="o ell">vs ${esc(s.opponent)}</div>
-        <div class="muted small">${esc(fmtDate(s.date))} · ${s.abs} at-bats · ${s.pitches} pitches${s.endedAt ? ' · final' : ''}${loadGame(s.id) ? '' : ' · <span class="backupDot">damaged, can\'t open — restore it from a backup</span>'}</div>
+        <div class="o ell">${s.scout ? `<span class="scoutBadge">SCOUTED</span> ${esc(scoutTitle(s))}` : 'vs ' + esc(s.opponent)}</div>
+        <div class="muted small">${esc(fmtDate(s.date))} · ${abs} at-bats · ${pitches} pitches${s.endedAt ? ' · final' : ''}${loadGame(s.id) ? '' : ' · <span class="backupDot">damaged, can\'t open — restore it from a backup</span>'}</div>
       </div>
-      ${game && game.id === s.id ? `<button class="btn sm" data-a="endGame">${game.endedAt ? 'Reopen' : 'Mark final'}</button>` : !loadGame(s.id) ? '' : `<button class="btn sm" data-a="openGame" data-id="${s.id}">Open</button>`}
+      ${isCur(s) ? `<button class="btn sm" data-a="endGame">${game.endedAt ? 'Reopen' : 'Mark final'}</button>` : !loadGame(s.id) ? '' : `<button class="btn sm" data-a="openGame" data-id="${s.id}">Open</button>`}
       <button class="btn sm danger" data-a="deleteGame" data-id="${s.id}">Delete</button>
-    </div>`).join('');
+    </div>`;
+  }).join('');
   const standalone = window.navigator.standalone || window.matchMedia('(display-mode: standalone)').matches;
   const scopes = exportScopes();
   if (!scopes.some(([k]) => k === ui.exportScope)) ui.exportScope = scopes[0] ? scopes[0][0] : 'all';
@@ -492,7 +541,7 @@ function renderGames() {
       ${Object.values(rosters).sort((a, b) => (settings.ourTeam === norm(b.team)) - (settings.ourTeam === norm(a.team)) || a.team.localeCompare(b.team)).map(r => `<div class="gameRow"><div class="info"><div class="o ell">${esc(r.team)}${settings.ourTeam === norm(r.team) ? ' <span class="tag">our team</span>' : ''}</div><div class="muted small">${r.players.length} players · updated ${esc(fmtWhen(r.updatedAt))}</div></div><button class="btn sm" data-a="rosterOpen" data-t="${esc(r.team)}">Edit</button></div>`).join('') || '<div class="muted small">No rosters yet. Load each opponent from MaxPreps at home; mark your own roster as <b>our team</b> for one-tap pitcher choices.</div>'}
     </div>
     <div class="card">
-      <h2>Saved games (${index.length})</h2>
+      <h2>Saved games</h2>
       ${rows || '<div class="muted" style="padding:10px 0">No games yet.</div>'}
     </div>
     <div class="card">
@@ -610,7 +659,7 @@ async function shareFile(blob, name, type) {
 function slugify(s) { return norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
 
 async function backup() {
-  const data = { app: 'dugout-spray', v: 2, exportedAt: new Date().toISOString(), settings: { codes: settings.codes, ourTeam: settings.ourTeam || '' }, notes, notesT, rosters, games: allGames() };
+  const data = { app: 'dugout-spray', v: 2, exportedAt: new Date().toISOString(), settings: { codes: settings.codes, ourTeam: settings.ourTeam || '' }, notes, notesT, rosters, teamInfo, games: allGames() };
   const d = new Date();
   const name = `dugout-spray-backup-${todayISO()}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.json`;
   const res = await shareFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), name, 'application/json');
@@ -663,6 +712,16 @@ function restoreFromFile(file) {
       if (rosterN) saveRosters();
     }
     if (data.settings && typeof data.settings.ourTeam === 'string' && data.settings.ourTeam && !settings.ourTeam) { settings.ourTeam = data.settings.ourTeam; saveSettings(); }
+    // Team info: pop times are added together (each time is kept once)
+    if (data.teamInfo && typeof data.teamInfo === 'object') {
+      for (const [k, v] of Object.entries(data.teamInfo)) {
+        if (!v || !Array.isArray(v.pops)) continue;
+        const mine = teamInfo[k] || (teamInfo[k] = { pops: [] });
+        for (const p of v.pops) if (p && p.id && typeof p.name === 'string' && typeof p.t === 'number' && !mine.pops.some(x => x.id === p.id)) mine.pops.push({ id: String(p.id), name: p.name, num: String(p.num || ''), t: p.t, date: String(p.date || ''), at: p.at || 0 });
+        mine.pops.sort((a, b) => (a.at || 0) - (b.at || 0));
+      }
+      saveTeamInfo();
+    }
     if (!game && index.length) setGame(loadGame(latestGameId()));
     toast(`Restore done: ${added} added, ${updated} updated${rosterN ? `, ${rosterN} roster${rosterN > 1 ? 's' : ''}` : ''}${skipped ? `, ${skipped} damaged game${skipped > 1 ? 's' : ''} skipped` : ''}`);
     render();
@@ -747,10 +806,36 @@ function openSetup(mode) {
       mode, opponent: game.opponent, date: game.date, pitcher: '', sel: null, posFor: null, filter: '',
       rows: game.order.map(id => { const h = hitter(game, id); return { hid: id, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', pos: h.pos || '', bats: h.bats || 'R' }; })
     };
+  } else if (mode === 'scout') {
+    // Scout a game: two lineups. The side being edited lives in the usual fields; the other waits in st.other.
+    const side = () => ({ opponent: '', rows: Array.from({ length: 9 }, EMPTY_ROW), sel: 0, posFor: null, filter: '', pitcher: '' });
+    ui.setup = Object.assign({ mode: 'scout', date: todayISO(), side: 'away' }, side(), { other: side() });
   } else {
     ui.setup = { mode: 'new', opponent: '', date: todayISO(), pitcher: '', sel: 0, posFor: null, filter: '', rows: Array.from({ length: 9 }, EMPTY_ROW) };
   }
   renderSetup();
+}
+const SIDE_KEYS = ['opponent', 'rows', 'sel', 'posFor', 'filter', 'pitcher'];
+function swapSide(st) {
+  const cur = {};
+  SIDE_KEYS.forEach(k => { cur[k] = st[k]; st[k] = st.other[k]; });
+  st.other = cur;
+  st.side = st.side === 'away' ? 'home' : 'away';
+  st.clearFilter = true;
+}
+// Pitchers we know for another team: their roster's pitchers, pitchers seen when we scouted them, and P in their lineups.
+function teamPitcherNames(team) {
+  const k = norm(team);
+  if (!k) return [];
+  const out = [];
+  const r = getRoster(team);
+  if (r) r.players.filter(p => /\b(P|RHP|LHP)\b/i.test(p.pos || '')).forEach(p => out.push(p.name));
+  for (const g of sortGames(allGames())) {
+    if (g.scout && norm(g.scout.team) === k) g.pitchers.forEach(p => out.push(p.name));
+    if (norm(g.opponent) === k) Object.values(g.hitters).filter(h => h.pos === 'P').forEach(h => out.push(h.name));
+  }
+  const seen = new Set();
+  return out.filter(n => n && !/^pitcher \d+$/i.test(n) && !seen.has(norm(n)) && seen.add(norm(n))).slice(0, 12);
 }
 function readSetup() {
   const st = ui.setup;
@@ -760,6 +845,7 @@ function readSetup() {
   const o = v('suOpp'); if (o !== null) st.opponent = o;
   const d = v('suDate'); if (d !== null) st.date = d;
   const p = v('suPitcher'); if (p !== null) st.pitcher = p;
+  const ot = v('suOther'); if (ot !== null && st.other) st.other.opponent = ot;
 }
 // Saved spelling of a team (from its roster or earlier games), so "central " and "Central" stay one team.
 function teamSpelling(name) {
@@ -792,7 +878,7 @@ function ourPitcherNames() {
   const out = [];
   const r = settings.ourTeam && rosters[settings.ourTeam];
   if (r) { const ps = r.players.filter(p => /\b(P|RHP|LHP)\b/i.test(p.pos || '')); (ps.length ? ps : r.players).forEach(p => out.push(p.name)); }
-  for (const g of sortGames(allGames())) for (const p of g.pitchers) out.push(p.name);
+  for (const g of sortGames(ourGames())) for (const p of g.pitchers) out.push(p.name);
   const seen = new Set();
   return out.filter(n => n && !/^pitcher \d+$/i.test(n) && !seen.has(norm(n)) && seen.add(norm(n))).slice(0, 16);
 }
@@ -812,6 +898,7 @@ function renderSetup() {
   const f = m.querySelector('#rFilter');
   if (st.clearFilter) { st.filter = ''; st.clearFilter = false; } else if (f) st.filter = f.value;
   const opp = st.opponent.trim();
+  const scout = st.mode === 'scout';
   const players = teamPlayers(opp);
   st.list = players;
   const slotOf = new Map();
@@ -823,7 +910,7 @@ function renderSetup() {
     return `<div class="bslot ${i === st.sel ? 'sel' : ''} ${r.name ? '' : 'empty'}" data-slot="${i}">
         <span class="grip" data-drag="slot" data-i="${i}" aria-label="Drag to move">≡</span>
         <span class="bn">${i + 1}</span>
-        <button class="bpl" data-a="selSlot" data-i="${i}">${r.name ? `<b class="bnum">${r.num ? '#' + esc(r.num) : ''}</b><span class="ell">${esc(r.name)}</span>${sub ? '<span class="subTag">SUB</span>' : ''}` : `<span class="muted">${i === st.sel ? (opp ? 'Tap a player →' : 'Pick the opponent first') : 'Empty'}</span>`}</button>
+        <button class="bpl" data-a="selSlot" data-i="${i}">${r.name ? `<b class="bnum">${r.num ? '#' + esc(r.num) : ''}</b><span class="ell">${esc(r.name)}</span>${sub ? '<span class="subTag">SUB</span>' : ''}` : `<span class="muted">${i === st.sel ? (opp ? 'Tap a player →' : scout ? 'Enter the team first' : 'Pick the opponent first') : 'Empty'}</span>`}</button>
         <button class="btn sm bpos ${r.pos ? '' : 'need'}" data-a="posPick" data-i="${i}">${esc(r.pos || 'Pos')}</button>
         <button class="btn sm bbat" data-a="batCycle" data-i="${i}" title="Bats (tap to change)">${esc(r.bats || 'R')}</button>
         ${r.name ? `<button class="btn sm ghost bx" data-a="slotClear" data-i="${i}" aria-label="Take out of the lineup">✕</button>` : '<span></span>'}
@@ -836,26 +923,36 @@ function renderSetup() {
       <span class="rtag">${esc([p.pos || p.lastPos, p.grade].filter(Boolean).join(' · '))}</span>${s != null ? `<span class="inTag">${s + 1}</span>` : ''}</button>`;
   }).join('');
   const teams = teamChoices();
-  const pitchers = st.mode === 'new' ? ourPitcherNames() : [];
+  const pitchers = st.mode === 'new' ? ourPitcherNames() : scout ? teamPitcherNames(opp) : [];
+  const awayName = scout ? (st.side === 'away' ? st.opponent : st.other.opponent) : '';
+  const homeName = scout ? (st.side === 'home' ? st.opponent : st.other.opponent) : '';
+  const teamBox = (side, label, val) => `<div><label class="f">${label}</label><input class="inp" id="${st.side === side ? 'suOpp' : 'suOther'}" list="oppList" value="${esc(val)}" placeholder="${label}" autocapitalize="words" autocomplete="off" data-change="${st.side === side ? 'setupOpp' : 'setupOther'}" enterkeyhint="done" /></div>`;
   const rosterHead = opp ? (getRoster(opp) ? `${esc(getRoster(opp).team)} roster (${players.length})` : players.length ? `${esc(opp)} — from earlier games (${players.length})` : `${esc(opp)} roster`) : 'Roster';
   openModal(`<div class="panel wide">
-    <div class="ph"><h2>${st.mode === 'edit' ? 'Edit lineup / subs' : 'New game'}</h2><button class="btn sm ghost" data-a="closeModal">Close</button></div>
+    <div class="ph"><h2>${st.mode === 'edit' ? `Edit lineup / subs${game && game.scout ? ' — ' + esc(game.opponent) : ''}` : scout ? 'Scout a game <span class="scoutBadge">SCOUTING</span>' : 'New game'}</h2><button class="btn sm ghost" data-a="closeModal">Close</button></div>
     <div class="pb" data-keepscroll="pb">
-      <div class="suTop">
-        <div><label class="f">Opponent</label><input class="inp" id="suOpp" list="oppList" value="${esc(st.opponent)}" placeholder="Opponent" autocapitalize="words" autocomplete="off" data-change="setupOpp" enterkeyhint="done" /></div>
+      ${scout ? `<div class="suTop">
+        ${teamBox('away', 'Away team', awayName)}
+        <div><label class="f">Date</label><input class="inp" id="suDate" type="date" value="${esc(st.date)}" /></div>
+        ${teamBox('home', 'Home team', homeName)}
+      </div>
+      <div class="suSides"><button class="${st.side === 'away' ? 'on' : ''}" data-a="suSide" data-v="away"><span class="ell">${esc(awayName || 'Away team')} lineup (away)</span></button><button class="${st.side === 'home' ? 'on' : ''}" data-a="suSide" data-v="home"><span class="ell">${esc(homeName || 'Home team')} lineup (home)</span></button></div>
+      <p class="muted small" style="margin:0">Set both lineups. Scouted games go on each team's scouting page and never count toward Our pitchers.</p>
+      <div class="suPitch"><label class="f">${esc(opp || 'This team')}'s starting pitcher</label><input class="inp" id="suPitcher" list="pList" value="${esc(st.pitcher)}" placeholder="Optional — or mark P in the lineup" autocapitalize="words" autocomplete="off" /></div>` : `<div class="suTop">
+        <div><label class="f">${game && game.scout && st.mode === 'edit' ? 'Batting team' : 'Opponent'}</label><input class="inp" id="suOpp" list="oppList" value="${esc(st.opponent)}" placeholder="Opponent" autocapitalize="words" autocomplete="off" data-change="setupOpp" enterkeyhint="done" /></div>
         <div><label class="f">Date</label><input class="inp" id="suDate" type="date" value="${esc(st.date)}" /></div>
         ${st.mode === 'new' ? `<div><label class="f">Our starting pitcher</label><input class="inp" id="suPitcher" list="pList" value="${esc(st.pitcher)}" placeholder="Pitcher name" autocapitalize="words" autocomplete="off" /></div>` : ''}
-      </div>
+      </div>`}
       <datalist id="oppList">${teams.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
       <datalist id="pList">${pitchers.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
-      ${st.mode === 'new' && !opp && teams.length ? `<div class="chips"><span class="muted small">Opponent:</span>${teams.map(t => `<button class="btn sm" data-a="pickTeam" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
-      ${st.mode === 'new' && pitchers.length ? `<div class="chips"><span class="muted small">Our pitcher:</span>${pitchers.map(n => `<button class="btn sm ${norm(st.pitcher) === norm(n) ? 'on' : ''}" data-a="pickPitcher" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
+      ${(st.mode === 'new' || scout) && !opp && teams.length ? `<div class="chips"><span class="muted small">${scout ? 'Team:' : 'Opponent:'}</span>${teams.filter(t => !scout || norm(t) !== norm(st.other.opponent)).map(t => `<button class="btn sm" data-a="pickTeam" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}
+      ${(st.mode === 'new' || scout) && pitchers.length ? `<div class="chips"><span class="muted small">${scout ? esc(opp) + ' pitcher:' : 'Our pitcher:'}</span>${pitchers.map(n => `<button class="btn sm ${norm(st.pitcher) === norm(n) ? 'on' : ''}" data-a="pickPitcher" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
       <div class="lb">
         <div class="lcol">
           <div class="row" style="justify-content:space-between">
             <div class="secTitle" style="margin:0">Batting order</div>
             <div class="row">
-              ${st.mode === 'new' ? `<button class="btn sm" data-a="copyLineup">Last lineup</button>` : ''}
+              ${st.mode !== 'edit' ? `<button class="btn sm" data-a="copyLineup">Last lineup</button>` : ''}
               <button class="btn sm" data-a="slotMinus" ${st.rows.length <= 1 ? 'disabled' : ''} aria-label="Remove a spot">−</button>
               <button class="btn sm" data-a="slotPlus" ${st.rows.length >= 12 ? 'disabled' : ''} aria-label="Add a spot">+</button>
             </div>
@@ -881,7 +978,7 @@ function renderSetup() {
         </div>
       </div>
     </div>
-    <div class="pf"><button class="btn ghost" data-a="closeModal">Cancel</button><button class="btn primary" data-a="saveSetup">${st.mode === 'edit' ? 'Save lineup' : 'Start game'}</button></div>
+    <div class="pf"><button class="btn ghost" data-a="closeModal">Cancel</button><button class="btn primary" data-a="saveSetup">${st.mode === 'edit' ? 'Save lineup' : scout ? 'Start scouting' : 'Start game'}</button></div>
   </div>`, true);
   m.querySelector('.panel').dataset.a = 'noop';
   m.querySelectorAll('[data-keepscroll]').forEach(el => { if (keep[el.dataset.keepscroll]) el.scrollTop = keep[el.dataset.keepscroll]; });
@@ -950,6 +1047,7 @@ function saveSetup() {
   readSetup();
   const st = ui.setup;
   if (!st) return;
+  if (st.mode === 'scout') return saveScoutSetup(st);
   if (!st.opponent.trim()) { toast('Enter the opponent'); return; }
   st.opponent = teamSpelling(st.opponent);
   // Everyone in the lineup goes on the team's roster (numbers and bats kept up to date).
@@ -969,6 +1067,8 @@ function saveSetup() {
   }
   mutate('Lineup edit', g => {
     g.opponent = st.opponent.trim();
+    const o = scoutOther(g);
+    if (o && norm(o.scout.team) !== norm(g.opponent)) { o.scout.team = g.opponent; saveGame(o); }
     g.date = st.date || g.date;
     const order = [];
     st.rows.forEach((r, i) => {
@@ -993,6 +1093,35 @@ function saveSetup() {
   closeModal();
   render();
   toast('Lineup saved');
+}
+
+// Scout a game: two linked games, one per batting team. Away bats first.
+function saveScoutSetup(st) {
+  const A = st.side === 'away' ? st : st.other, H = st.side === 'away' ? st.other : st;
+  if (!A.opponent.trim() || !H.opponent.trim()) { toast('Enter both teams'); return; }
+  A.opponent = teamSpelling(A.opponent); H.opponent = teamSpelling(H.opponent);
+  if (norm(A.opponent) === norm(H.opponent)) { toast('Pick two different teams'); return; }
+  for (const side of [A, H]) {
+    const named = side.rows.filter(r => r.name.trim()).map(r => ({ name: r.name.trim(), num: (r.num || '').trim(), bats: r.bats }));
+    if (named.length) mergeRoster(side.opponent, named);
+  }
+  // a team's starter: typed in, or whoever is at P in its lineup
+  const starter = side => (side.pitcher || '').trim() || ((side.rows.find(r => r.pos === 'P' && r.name.trim()) || {}).name || '');
+  const ga = newGameObj({ opponent: A.opponent, date: st.date, pitcherName: starter(H), rows: A.rows });
+  const gh = newGameObj({ opponent: H.opponent, date: st.date, pitcherName: starter(A), rows: H.rows });
+  const sid = uid('s');
+  ga.scout = { id: sid, side: 'away', team: H.opponent, other: gh.id };
+  gh.scout = { id: sid, side: 'home', team: A.opponent, other: ga.id };
+  saveGame(gh);
+  setGame(ga);
+  saveGame(ga);
+  closeModal();
+  ui.tab = 'chart';
+  ui.leftView = 'spray';
+  ui.teams.osel = null;
+  toast(`Scouting ${A.opponent} @ ${H.opponent} · Top 1st, ${A.opponent} batting`);
+  requestPersist();
+  render();
 }
 
 /* ---------------- team rosters ---------------- */
@@ -1141,16 +1270,17 @@ function saveRosterEdits() {
 
 function openPitcher() {
   const g = game;
-  const all = [...new Set(allGames().flatMap(x => x.pitchers.map(p => p.name)))];
+  const all = g.scout ? teamPitcherNames(g.scout.team) : [...new Set(ourGames().flatMap(x => x.pitchers.map(p => p.name)))];
+  const suggest = g.scout ? teamPitcherNames(g.scout.team) : ourPitcherNames();
   const list = g.pitchers.map(p => {
     const n = g.atBats.reduce((c, ab) => c + ab.pitches.filter(x => x.pid === p.id).length, 0);
     return `<button class="btn ${p.id === g.pitcherId ? 'on' : ''}" data-a="setPitcher" data-id="${p.id}"><span>${esc(p.name)}</span><span class="muted">${n} pitches</span></button>`;
   }).join('');
   openModal(`<div class="panel narrow">
-    <div class="ph"><h2>Our pitcher</h2><button class="btn sm ghost" data-a="closeModal">Close</button></div>
+    <div class="ph"><h2>${g.scout ? `${esc(g.scout.team)} pitcher` : 'Our pitcher'}</h2><button class="btn sm ghost" data-a="closeModal">Close</button></div>
     <div class="pb">
       <div class="list">${list}</div>
-      ${(() => { const have = new Set(g.pitchers.map(p => norm(p.name))); const ch = ourPitcherNames().filter(n => !have.has(norm(n))); return ch.length ? `<div class="chips">${ch.map(n => `<button class="btn sm" data-a="pitcherChip" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''; })()}
+      ${(() => { const have = new Set(g.pitchers.map(p => norm(p.name))); const ch = suggest.filter(n => !have.has(norm(n))); return ch.length ? `<div class="chips">${ch.map(n => `<button class="btn sm" data-a="pitcherChip" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''; })()}
       <div><label class="f">New pitcher</label>
         <div class="row" style="flex-wrap:nowrap"><input class="inp" id="newPitcher" list="pList2" placeholder="Name" autocapitalize="words" autocomplete="off" />
         <button class="btn primary" data-a="addPitcher">Bring in</button></div>
@@ -1217,7 +1347,7 @@ const actions = {
     ui.code = ui.res = null;
     mutate('Change hitter', g => { g.curSlot = i; });
   },
-  inning(d) { mutate('Inning change', g => { g.inning = Math.max(1, g.inning + Number(d.d)); g.outs = 0; }); },
+  inning(d) { if (game && game.scout) { if (ui.flow) { toast('Finish or cancel the ball in play first'); return; } switchHalf(Number(d.d)); return; } mutate('Inning change', g => { g.inning = Math.max(1, g.inning + Number(d.d)); g.outs = 0; }); },
   outs() { mutate('Outs change', g => { g.outs = (g.outs + 1) % 3; }); },
   togglePast() { ui.showPast = !ui.showPast; render(); },
   leftView(d) { ui.leftView = d.v; render(); },
@@ -1374,8 +1504,14 @@ const actions = {
     toast('Copied lineup from ' + fmtDate(prev.date));
   },
   saveSetup() { saveSetup(); },
+  scoutGame() { openSetup('scout'); },
+  suSide(d) { readSetup(); const st = ui.setup; if (!st || st.side === d.v) return; swapSide(st); renderSetup(); },
   endGame() {
-    mutate(game.endedAt ? 'Reopen game' : 'Mark final', g => { g.endedAt = g.endedAt ? null : Date.now(); });
+    mutate(game.endedAt ? 'Reopen game' : 'Mark final', g => {
+      g.endedAt = g.endedAt ? null : Date.now();
+      const o = scoutOther(g);
+      if (o) { o.endedAt = g.endedAt; saveGame(o); }
+    });
     if (game.endedAt) backup();   // opens the share sheet right away: pick Drive
   },
   openGame(d) {
@@ -1385,17 +1521,18 @@ const actions = {
     setGame(g);
     ui.tab = 'chart';
     render();
-    toast(`Opened vs ${g.opponent} (${fmtDate(g.date)})`);
+    toast(g.scout ? `Opened scouting: ${scoutTitle(g)} (${fmtDate(g.date)})` : `Opened vs ${g.opponent} (${fmtDate(g.date)})`);
   },
   deleteGame(d) {
     const s = index.find(x => x.id === d.id);
     if (!s) return;
-    if (!confirm(`Permanently delete the game vs ${s.opponent} on ${fmtDate(s.date)} (${s.pitches} pitches)?\n\nThis cannot be undone unless it is in a backup file.`)) return;
-    lsDel(K.game(d.id));
-    cache.delete(d.id);
-    index = index.filter(x => x.id !== d.id);
+    const both = [d.id].concat(s.scout && index.some(x => x.id === s.scout.other) ? [s.scout.other] : []);
+    const what = s.scout ? `the scouted game ${scoutTitle(s)}` : `the game vs ${s.opponent}`;
+    if (!confirm(`Permanently delete ${what} on ${fmtDate(s.date)}?\n\nThis cannot be undone unless it is in a backup file.`)) return;
+    for (const id of both) { lsDel(K.game(id)); cache.delete(id); }
+    index = index.filter(x => !both.includes(x.id));
     lsSet(K.index, index);
-    if (game && game.id === d.id) { const next = latestGameId(); setGame(next ? loadGame(next) : null); if (!game) lsDel(K.current); }
+    if (game && both.includes(game.id)) { const next = latestGameId(); setGame(next ? loadGame(next) : null); if (!game) lsDel(K.current); }
     ui.teams.osel = ui.teams.psel = null;
     toast('Game deleted');
     render();
@@ -1432,7 +1569,38 @@ const actions = {
   },
   prBack() { ui.tab = 'pitchers'; ui.teams.psel = { t: 'pitcher', k: ui.prep.pk }; render(); },
   openHitter(d) { ui.tab = 'scout'; ui.teams.osel = { t: 'hitter', k: d.k, opp: d.opp }; ui.teams.hscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
-  teamHand(d) { ui.teams.hand = d.v; render(); }
+  teamHand(d) { ui.teams.hand = d.v; render(); },
+  popAdd(d) {
+    const name = ($('#popName').value || '').trim();
+    const t = parseFloat(String($('#popTime').value || '').replace(',', '.'));
+    if (!name) { toast('Type the catcher'); return; }
+    if (!(t >= 1.4 && t <= 3.5)) { toast('Type the pop time in seconds, like 2.05'); return; }
+    const r = getRoster(d.n);
+    const pl = r && r.players.find(p => norm(p.name) === norm(name));
+    const info = teamInfo[d.t] || (teamInfo[d.t] = { pops: [] });
+    info.pops.push({ id: uid('pop'), name: pl ? pl.name : name, num: pl ? (pl.num || '') : '', t: Math.round(t * 100) / 100, date: todayISO(), at: Date.now() });
+    saveTeamInfo();
+    render();
+    const el = $('#popTime'); if (el) el.focus();
+    toast(`Pop time ${t.toFixed(2)} saved for ${pl ? pl.name : name}`);
+  },
+  popDel(d) {
+    const info = teamInfo[d.t];
+    const p = info && info.pops.find(x => x.id === d.id);
+    if (!p) return;
+    if (!confirm(`Remove the ${p.t.toFixed(2)} pop time for ${p.name} (${fmtDate(p.date)})?`)) return;
+    info.pops = info.pops.filter(x => x.id !== d.id);
+    saveTeamInfo();
+    render();
+  },
+  theirPitcher(d) {
+    const precs = theirPitcherRecs(d.t).filter(x => x.pkey === d.k);
+    if (!precs.length) return;
+    openModal(`<div class="panel wide">
+      <div class="ph"><h2>${esc(precs[0].pname)} <span class="muted small">${esc(precs[0].g.scout.team)} · scouted</span></h2><button class="btn sm ghost" data-a="closeModal">Close</button></div>
+      <div class="pb">${theirPitcherDetailHTML(d.t, d.k)}</div>
+    </div>`);
+  }
 };
 // <select> changes
 const changes = {
@@ -1441,6 +1609,7 @@ const changes = {
   teamTScope(v) { ui.teams.tscope = v; render(); },
   teamHScope(v) { ui.teams.hscope = v; render(); },
   exportScope(v) { ui.exportScope = v; },
+  setupOther(v) { if (!ui.setup || !ui.setup.other) return; readSetup(); ui.setup.other.opponent = teamSpelling(v); renderSetup(); },
   setupOpp(v) { if (!ui.setup) return; readSetup(); ui.setup.opponent = teamSpelling(v); if (ui.setup.sel == null) ui.setup.sel = nextEmpty(ui.setup.rows, 0); renderSetup(); }
 };
 

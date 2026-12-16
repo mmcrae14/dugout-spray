@@ -635,3 +635,18 @@ table.prLog td:first-child { font-weight: 700; color: #4b5563; }
   .prPage, .prPage * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   table.prT tr { break-inside: avoid; }
 }
+
+/* Scouting another team's game */
+.scoutBadge { background: #b45309; color: #fff; border-radius: 999px; padding: 2px 9px; font-weight: 800; font-size: 12px; letter-spacing: .04em; vertical-align: middle; }
+.codes.scoutCodes { grid-template-columns: repeat(4, 1fr); }
+.codes.scoutCodes .btn { height: 64px; font-size: 18px; }
+.suSides { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--edge); border-radius: 10px; overflow: hidden; margin-top: 12px; }
+.suSides button { height: 44px; border: 0; background: var(--btn); font-weight: 800; font-size: 15px; color: var(--text); min-width: 0; padding: 0 10px; }
+.suSides button.on { background: var(--accent-fill); color: #fff; }
+.suPitch { max-width: 420px; }
+.srcLine { font-size: 13px; color: var(--muted); }
+.srcLine b { color: var(--text); }
+.popTbl .big { font-weight: 800; font-size: 16px; }
+.popTimes td { padding-top: 0; }
+.popT { border: 1px solid var(--line); background: var(--panel2); color: var(--text); border-radius: 6px; padding: 2px 7px; margin: 0 4px 4px 0; font-size: 13px; }
+.popAdd { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(0,0.8fr) auto; gap: 8px; margin-top: 10px; }
