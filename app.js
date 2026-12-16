@@ -906,7 +906,7 @@ function renderSetup() {
   const usedPos = new Set(st.rows.map(r => r.pos).filter(Boolean));
   const slots = st.rows.map((r, i) => {
     const sub = st.mode === 'edit' && r.oldHid && r.name;
-    const grid = st.posFor === i ? `<div class="posGrid">${PICK_POS.map(p => `<button class="btn sm ${r.pos === p ? 'on' : ''} ${usedPos.has(p) && r.pos !== p && FIELD_POS.includes(p) ? 'used' : ''}" data-a="setPos" data-i="${i}" data-v="${p}">${p}</button>`).join('')}<button class="btn sm ghost" data-a="setPos" data-i="${i}" data-v="">None</button></div>` : '';
+    const grid = st.posFor === i ? `<div class="posGrid">${PICK_POS.map(p => `<button class="btn sm ${r.pos === p ? 'on' : ''} ${usedPos.has(p) && r.pos !== p && FIELD_POS.includes(p) ? 'used' : ''}" data-a="setPos" data-i="${i}" data-v="${p}">${p}</button>`).join('')}<button class="btn sm ghost" data-a="setPos" data-i="${i}" data-v="">None</button><button class="btn sm primary" data-a="posDone">Done</button></div>` : '';
     return `<div class="bslot ${i === st.sel ? 'sel' : ''} ${r.name ? '' : 'empty'}" data-slot="${i}">
         <span class="grip" data-drag="slot" data-i="${i}" aria-label="Drag to move">≡</span>
         <span class="bn">${i + 1}</span>
@@ -1410,6 +1410,7 @@ const actions = {
   },
   selSlot(d) { readSetup(); const st = ui.setup, i = Number(d.i); st.sel = st.sel === i ? null : i; st.posFor = null; renderSetup(); },
   pickPlayer(d) { const st = ui.setup; if (!st || !st.list) return; placePlayer(st.list[Number(d.k)], st.sel); },
+  posDone() { readSetup(); ui.setup.posFor = null; renderSetup(); },
   posPick(d) { readSetup(); const st = ui.setup, i = Number(d.i); st.posFor = st.posFor === i ? null : i; renderSetup(); },
   setPos(d) {
     readSetup();
