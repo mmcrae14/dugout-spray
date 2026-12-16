@@ -4,7 +4,8 @@
 
 /* ---------------- UI state ---------------- */
 const ui = {
-  tab: 'home',              // 'home' | 'chart' (Game day) | 'scout' (opponents) | 'pitchers' | 'data' (rosters & data)
+  tab: 'home',              // 'home' | 'chart' (Game day) | 'scout' (opponents) | 'pitchers' | 'data' (rosters & data) | 'card' (dugout card)
+  cardOpp: null,           // opponent shown on the Dugout card
   code: null, res: null,   // a pitch is logged once both are picked (either order)
   flow: null,              // ball-in-play flow: { abId, stage: 'field'|'contact', spray, contact }
   leftView: 'spray',       // Game day left panel: 'spray' | 'scout' (this hitter) | 'pitcher' (today) | 'team' (today)
@@ -132,6 +133,7 @@ function render() {
   if (ui.tab === 'home') html = renderHome();
   else if (ui.tab === 'chart') html = renderChart();
   else if (ui.tab === 'scout' || ui.tab === 'pitchers') html = renderTeams(ui.tab);
+  else if (ui.tab === 'card') html = `<div class="dcWrap" data-keep="dcard">${dugoutCardHTML(ui.cardOpp)}</div>`;
   else html = renderGames();
   main.innerHTML = html;
   main.querySelectorAll('[data-keep]').forEach(el => {
@@ -148,7 +150,8 @@ function renderTop() {
     : '');
   if (ui.tab !== 'chart' || !game) {
     const live = game && !game.endedAt && ui.tab !== 'chart' ? `<button class="btn sm" data-a="tab" data-v="chart">▶ Back to game</button>` : '';
-    return `${home}<div class="secName">${esc(SECTIONS[ui.tab] || '')}</div><div class="spacer"></div>${backup}${live}`;
+    const card = ui.tab === 'card' ? `<button class="btn sm" data-a="cardBack">← ${esc(ui.cardOpp)}</button><button class="btn sm primary" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save the card as a file to Drive or Files">Save as file</button>` : '';
+    return `${home}<div class="secName">${esc(SECTIONS[ui.tab] || '')}</div><div class="spacer"></div>${card}${backup}${live}`;
   }
   const g = game;
   const pc = g.atBats.reduce((n, ab) => n + ab.pitches.filter(p => p.pid === g.pitcherId).length, 0);
@@ -169,7 +172,7 @@ function renderTop() {
 }
 
 /* ---------------- Home ---------------- */
-const SECTIONS = { chart: 'Game day', scout: 'Scout opponents', pitchers: 'Our pitchers', data: 'Rosters & data' };
+const SECTIONS = { chart: 'Game day', scout: 'Scout opponents', pitchers: 'Our pitchers', data: 'Rosters & data', card: 'Dugout card' };
 const ICONS = {
   scout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>',
   pitchers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>',
@@ -652,6 +655,7 @@ function restoreFromFile(file) {
   reader.readAsText(file);
 }
 async function saveReport() {
+  if (ui.tab === 'card') return saveCard();
   const src = document.querySelector('.tmain');
   if (!src) return;
   let css = '';
@@ -674,6 +678,19 @@ async function saveReport() {
 <p style="color:#666;font:12px sans-serif;margin:16px">Dugout Spray report · ${esc(new Date().toLocaleString())}</p></body></html>`;
   const res = await shareFile(new Blob([html], { type: 'text/html' }), `dugout-spray-report-${slugify(title) || 'report'}.html`, 'text/html');
   if (res !== 'cancelled') toast('Report file created');
+}
+
+async function saveCard() {
+  const card = document.querySelector('.dcard');
+  if (!card) return;
+  let css = '';
+  try { css = await (await fetch('app.css')).text(); } catch (e) { /* offline with no cache: plain file */ }
+  const title = `${ui.cardOpp} dugout card`;
+  const html = `<!doctype html><html lang="en" data-theme="sun"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} — Dugout Spray</title><style>${css}\nhtml,body{overflow:auto!important;height:auto!important;background:#fff}</style></head>
+<body><div class="dcWrap">${card.outerHTML}</div></body></html>`;
+  const res = await shareFile(new Blob([html], { type: 'text/html' }), `dugout-card-${slugify(ui.cardOpp) || 'team'}.html`, 'text/html');
+  if (res !== 'cancelled') toast('Dugout card file created');
 }
 
 /* ---------------- modals ---------------- */
@@ -1373,6 +1390,8 @@ const actions = {
   home() { if (ui.flow) { toast('Finish or cancel the ball in play first'); return; } ui.tab = 'home'; render(); },
   // Scout opponents / Our pitchers pages
   teamSel(d) { if (d.t === 'pitcher') ui.teams.psel = { t: d.t, k: d.k }; else ui.teams.osel = { t: d.t, k: d.k }; ui.teams.tscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
+  openCard(d) { ui.cardOpp = d.t; ui.tab = 'card'; render(); const w = document.querySelector('.dcWrap'); if (w) w.scrollTop = 0; },
+  cardBack() { ui.tab = 'scout'; ui.teams.osel = { t: 'team', k: norm(ui.cardOpp) }; render(); },
   openHitter(d) { ui.tab = 'scout'; ui.teams.osel = { t: 'hitter', k: d.k, opp: d.opp }; ui.teams.hscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
   teamHand(d) { ui.teams.hand = d.v; render(); }
 };

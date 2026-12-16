@@ -26,7 +26,7 @@ function fieldSVG(dots, opts) {
     const col = CONTACT_COLOR[d.contact] || 'var(--muted)';
     const cls = `dot ${d.hit ? 'hit' : 'out'} ${d.past ? 'past' : ''}`;
     const style = d.hit ? `fill:${col}` : `stroke:${col}`;
-    p.push(`<circle class="${cls}" cx="${cx}" cy="${cy}" r="${d.past ? 1.6 : 2.1}" style="${style}"><title>${esc(d.title || '')}</title></circle>`);
+    p.push(`<circle class="${cls}" cx="${cx}" cy="${cy}" r="${d.past ? 1.6 : (opts.dotR || 2.1)}" style="${style}"><title>${esc(d.title || '')}</title></circle>`);
     if (d.n && !d.past) p.push(`<text class="dotn" x="${cx}" y="${cy}" style="fill:${d.hit ? '#fff' : col}">${d.n}</text>`);
   }
   if (opts.pending) p.push(`<circle class="pending" cx="${(opts.pending.x * FW).toFixed(2)}" cy="${(opts.pending.y * FH).toFixed(2)}" r="2.4"/>`);
@@ -304,7 +304,7 @@ function renderTeamPage(tk, opps) {
   const S = hitterSummary(abs);
   const nk = teamNoteKey(o.name);
   return `<div class="pageHead"><h2>${esc(o.name)}</h2><div class="row noprint">${scopeSelect('teamTScope', sc, options)}
-      <button class="btn sm" data-a="rosterOpen" data-t="${esc(o.name)}">Roster</button><button class="btn sm" data-a="exportTeam" data-k="${esc(o.key)}">Excel for ${esc(o.name)}</button><button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
+      <button class="btn sm primary" data-a="openCard" data-t="${esc(o.name)}">Dugout card</button><button class="btn sm" data-a="rosterOpen" data-t="${esc(o.name)}">Roster</button><button class="btn sm" data-a="exportTeam" data-k="${esc(o.key)}">Excel for ${esc(o.name)}</button><button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
     ${statBoxes([['Games', games.length], ['PA', S.pa], ['AVG', avg3(S.h, S.ab)], ['K', S.k], ['BB/HBP', S.bb + S.hbp], ['XBH', S.d2 + S.d3 + S.hr], ['GB%', pctStr(S.con.GB, S.ipN)], ['1st-pitch swing', pctStr(S.fpSwing, S.fpN)], ['Whiff%', pctStr(S.whiffs, S.swings)]])}
     <div class="card"><h2>Hitters</h2><p class="muted small noprint">Tap a hitter for the full scouting card.</p>${hitterRowsTable(groups, { link: true })}</div>
     <div class="grid2">
@@ -440,4 +440,85 @@ function buildWorkbook(games, scopeLabel) {
   }
   sheets.push({ name: 'Pitches', rows: pr2 });
   return buildXlsx(sheets);
+}
+
+/* ---------------- Dugout card: one printable page per opponent ----------------
+   Whole lineup on one sheet: team strip, then one row per hitter in the latest game's batting order
+   (spray, type, how to get him out, what he has hit, notes). Uses every charted game vs the team. */
+function dugoutCardHTML(oppName) {
+  const games = sortGames(teamGames(oppName));
+  if (!games.length) return '<div class="empty">No games charted vs this team yet.</div>';
+  const { abs, pitches } = collect(games);
+  const T = hitterSummary(abs);
+  const allBy = byPitch(pitches);
+  const best = allBy.filter(t => t.n >= 8).sort((a, b) => (b.outs - b.hits * 2 + b.SS) - (a.outs - a.hits * 2 + a.SS)).slice(0, 2).filter(t => t.outs > 0);
+  const hurt = allBy.filter(t => t.hits >= 2).sort((a, b) => b.hits - a.hits).slice(0, 2);
+  const team = `<div class="dcTeam">
+      <div><div class="k">As a lineup vs us</div><div class="v">${avg3(T.h, T.ab)} AVG · ${pctStr(T.k, T.pa)} K · ${pctStr(T.bb + T.hbp, T.pa)} BB</div></div>
+      <div><div class="k">First pitch</div><div class="v">${T.fpN ? `Swing ${pctStr(T.fpSwing, T.fpN)} of the time` : '—'}</div></div>
+      <div><div class="k">Works best vs them</div><div class="v">${best.map(t => `${esc(t.code)} <span class="dim">(${t.outs} outs, ${t.SS} whiffs)</span>`).join(' · ') || '—'}</div></div>
+      <div><div class="k">They've hit</div><div class="v">${hurt.map(t => `${esc(t.code)} <span class="dim">(${t.hits} hits)</span>`).join(' · ') || '—'}</div></div>
+    </div>`;
+
+  // batting order from the most recent game; everyone else goes in "Also seen"
+  const latest = games[0];
+  const order = latest.order.map(bid => hkey(latest, bid));
+  const groups = groupHitters(abs).filter(gr => !isPlaceholder(gr.name));
+  const inLineup = order.map((k, i) => ({ gr: groups.find(gr => gr.hkey === k), i })).filter(x => x.gr);
+  const others = groups.filter(gr => !order.includes(gr.hkey)).sort((a, b) => a.slot - b.slot || a.name.localeCompare(b.name));
+
+  const read = gr => {
+    const precs = pitches.filter(x => x.hkey === gr.hkey);
+    const plan = scoutPlan(gr.recs, precs);
+    const outT = plan.T.filter(t => t.outs > 0 && t.hits === 0).sort((a, b) => (b.outs * 2 + b.SS) - (a.outs * 2 + a.SS)).slice(0, 2);
+    const whiffT = plan.T.filter(t => t.SS >= 2).sort((a, b) => b.SS - a.SS)[0];
+    const ks = precs.filter(x => x.last && x.ab.end && x.ab.end.type === 'K').map(x => x.p.code);
+    const top = outT.length ? outT : whiffT ? [whiffT] : [];
+    const hurtT = plan.T.filter(t => t.hits > 0 && t.hits >= t.outs).sort((a, b) => b.hits - a.hits);
+    return { S: plan.S, top, ks, whiffT, hurtT };
+  };
+  const rows = inLineup.map(({ gr, i }) => {
+    const { S, top, ks, whiffT, hurtT } = read(gr);
+    const dots = gr.recs.map(r => dotFromAB(r.ab, r.g, 0, false)).filter(Boolean);
+    const sub = [ks.length ? `K on ${esc(tally(ks))}` : '', whiffT ? `misses ${esc(whiffT.code)} ${whiffT.SS}×` : ''].filter(Boolean).join(' · ');
+    const getOut = top.length ? `<div class="go">${top.map(t => esc(t.code)).join(' · ')}</div><div class="meta">${sub || `${top[0].outs} out${top[0].outs > 1 ? 's' : ''}, no hits`}</div>` : '<span class="meta">No pattern yet</span>';
+    const watch = hurtT.length ? hurtT.map(t => `<b>${esc(t.code)}</b> ${t.hits}H${t.xbh ? ` (${t.xbh} XBH)` : ''}`).join(' · ') : '<span class="meta">—</span>';
+    const taker = S.fpN && S.fpSwing / S.fpN <= 0.25;
+    const fp = S.fpN >= 3 ? (S.fpSwing / S.fpN >= 0.6 ? 'Swinger' : taker ? 'Taker' : 'Mixed') + ` <span class="meta">${taker ? S.fpN - S.fpSwing : S.fpSwing}/${S.fpN}</span>` : '<span class="meta">—</span>';
+    const type = [];
+    if (S.sprayN >= 3) type.push(S.dirs.Pull / S.sprayN >= 0.6 ? 'Pull' : S.dirs.Oppo / S.sprayN >= 0.5 ? 'Oppo' : 'All fields');
+    if (S.ipN >= 3) { if (S.con.GB / S.ipN >= 0.6) type.push('Ground ball'); else if ((S.con.FB + S.con.PU) / S.ipN >= 0.6) type.push('In the air'); }
+    const note = notes[hitterNoteKey(oppName, gr.name)];
+    const h = hitter(latest, latest.order[i]);
+    const pos = h.pos || gr.pos || '';
+    return `<tr>
+        <td class="slot">${i + 1}</td>
+        <td><div class="nm">${gr.num ? '#' + esc(gr.num) + ' ' : ''}${esc(gr.name)}</div><div class="meta">${esc(pos)}${pos ? ' · ' : ''}Bats ${esc(gr.bats)}</div></td>
+        <td><div class="ln">${S.h}-${S.ab}</div><div class="meta">${S.k} K · ${S.bb + S.hbp} BB${S.d2 + S.d3 + S.hr ? ` · ${S.d2 + S.d3 + S.hr} XBH` : ''}</div></td>
+        <td><div class="spr">${fieldSVG(dots, { dotR: 3.2 })}</div></td>
+        <td><div class="ty">${type.join(' · ') || '<span class="meta">—</span>'}</div><div class="meta">1st pitch: ${fp}</div></td>
+        <td>${getOut}</td>
+        <td class="wo">${watch}</td>
+        <td>${note ? `<div class="nt">${esc(note)}</div>` : '<div class="write"></div><div class="write"></div>'}</td>
+      </tr>`;
+  }).join('');
+  const also = others.length ? `<div class="dcAlso"><b>Also seen:</b> ${others.map(gr => {
+      const { S, top } = read(gr);
+      return `${gr.num ? '#' + esc(gr.num) + ' ' : ''}${esc(gr.name)} <span class="meta">${S.h}-${S.ab}${top.length ? ' · out pitch ' : ''}</span>${top.length ? `<b class="good">${top.map(t => esc(t.code)).join(', ')}</b>` : ''}`;
+    }).join(' &nbsp;·&nbsp; ')}</div>` : '';
+
+  const dates = games.map(g => fmtDate(g.date)).reverse().join(', ');
+  const pa = abs.filter(r => r.ab.end && r.ab.end.type !== 'NR').length;
+  return `<div class="dcard">
+    <div class="dcHead"><div><h1>${esc(oppName)}</h1><div class="sub">Dugout card · ${games.length} game${games.length > 1 ? 's' : ''} charted (${esc(dates)}) · ${pa} plate appearances</div></div>
+      <div class="right">Printed ${esc(fmtDate(todayISO()))}<br>Dugout Spray</div></div>
+    ${team}
+    <table class="dc">
+      <colgroup><col style="width:3.5%"><col style="width:15%"><col style="width:7.5%"><col style="width:8.5%"><col style="width:13%"><col><col style="width:14.5%"><col style="width:14.5%"></colgroup>
+      <thead><tr><th></th><th>Hitter</th><th>vs us</th><th>Spray</th><th>Type</th><th>Get him out</th><th>Watch out</th><th>Notes</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    ${also}
+    <div class="dcFoot">${CONTACTS.map(c => `<span><i style="background:${c.color}"></i>${c.label}</span>`).join('')}<span>● filled = hit · ○ open = out</span><span class="right">Lineup order from the most recent game (${esc(fmtDate(latest.date))})</span></div>
+  </div>`;
 }
