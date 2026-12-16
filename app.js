@@ -138,11 +138,22 @@ function render() {
   else if (ui.tab === 'preport') html = `<div class="prWrap" data-keep="prep">${pitcherReportHTML(ui.prep.name, ui.prep.gameId)}</div>`;
   else html = renderGames();
   main.innerHTML = html;
+  markWideTables();
   main.querySelectorAll('[data-keep]').forEach(el => {
     const k = keep[el.dataset.keep];
     if (k) { el.scrollTop = k[0]; el.scrollLeft = k[1]; }
   });
 }
+
+// A table wider than its box gets a "swipe for more" line above it, so cut-off columns aren't missed
+function markWideTables() {
+  document.querySelectorAll('#main .tblWrap').forEach(w => {
+    const more = w.scrollWidth > w.clientWidth + 2, hint = w.previousElementSibling && w.previousElementSibling.classList.contains('moreHint');
+    if (more && !hint) w.insertAdjacentHTML('beforebegin', '<div class="moreHint">Swipe the table sideways for more →</div>');
+    if (!more && hint) w.previousElementSibling.remove();
+  });
+}
+window.addEventListener('resize', () => setTimeout(markWideTables, 100));
 
 function renderTop() {
   const home = `<button class="btn sm homeBtn" data-a="home" aria-label="Home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7M6 10v10h12V10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Home</button>`;
@@ -153,6 +164,7 @@ function renderTop() {
   if (ui.tab !== 'chart' || !game) {
     const live = game && !game.endedAt && ui.tab !== 'chart' ? `<button class="btn sm" data-a="tab" data-v="chart">▶ Back to game</button>` : '';
     const card = ui.tab === 'card' ? `<button class="btn sm" data-a="cardBack">← ${esc(ui.cardOpp)}</button><button class="btn sm primary" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save the card as a file to Drive or Files">Save as file</button>`
+      : (ui.tab === 'scout' || ui.tab === 'pitchers') ? `<button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button>`
       : ui.tab === 'preport' ? `<button class="btn sm" data-a="prBack">← ${esc(ui.prep.name)}</button><select class="inp prPick" data-change="prGame" aria-label="Game">${pitcherGames(ui.prep.pk).map(g => `<option value="${esc(g.id)}" ${g.id === ui.prep.gameId ? 'selected' : ''}>${esc(fmtDate(g.date))} vs ${esc(g.opponent)}</option>`).join('')}</select><button class="btn sm primary" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save the report as a file to Drive or Files">Save as file</button>` : '';
     return `${home}<div class="secName">${esc(SECTIONS[ui.tab] || '')}</div><div class="spacer"></div>${card}${backup}${live}`;
   }

@@ -44,7 +44,9 @@ function dotFromAB(ab, g, n, past) {
 }
 function sprayBlock(recs, cls) {
   const dots = recs.map(r => dotFromAB(r.ab, r.g, 0, false)).filter(Boolean);
-  return `<div class="fieldWrap ${cls || 'sprayBig'}">${fieldSVG(dots)}${legendHTML()}${dots.length ? '' : '<div class="fieldMsg muted-msg">No balls in play yet</div>'}</div>`;
+  // smaller dots when there are many, so a team's chart doesn't turn into one blob
+  const dotR = dots.length > 60 ? 1.35 : dots.length > 30 ? 1.65 : undefined;
+  return `<div class="fieldWrap ${cls || 'sprayBig'}">${fieldSVG(dots, { dotR })}${legendHTML()}${dots.length ? '' : '<div class="fieldMsg muted-msg">No balls in play yet</div>'}</div>`;
 }
 
 /* ---------------- small builders ---------------- */
@@ -105,7 +107,7 @@ function mixTable(precs, onlyCounts, nowCount) {
     body += COUNT_GROUPS.map(gp => mixRow(gp.label, precs.filter(x => gp.test(x.p.b, x.p.s)), codes, 'grp')).join('');
     body += mixRow('All counts', precs, codes, 'grp');
   }
-  return `<div class="tblWrap"><table class="t"><tr><th class="tl">Count</th>${codes.map(c => `<th>${esc(c)}</th>`).join('')}<th>Total</th><th>Strike%</th></tr>${body}</table></div>`;
+  return `<div class="tblWrap${onlyCounts ? '' : ' tall'}"><table class="t mix"><tr><th class="tl">Count</th>${codes.map(c => `<th>${esc(c)}</th>`).join('')}<th>Total</th><th>Strike%</th></tr>${body}</table></div>`;
 }
 function abTable(recs, opts) {
   opts = opts || {};
@@ -286,7 +288,7 @@ function renderPitcherPage(pk, opps) {
     const S = pitcherSummary(ps);
     return `<tr><td class="tl">${esc(fmtDate(g.date))} vs ${esc(g.opponent)}</td><td>${S.n}</td><td>${pctStr(S.strikes, S.n)}</td><td>${S.ip}</td><td>${S.bf}</td><td>${S.k}</td><td>${S.bb + S.hbp}</td><td>${S.h}</td></tr>`;
   }).filter(Boolean);
-  return `<div class="pageHead"><h2>${esc(name)}</h2><div class="row noprint">${scopeSelect('teamPScope', sc, options)}<div class="seg">${hands}</div>${pk !== 'all' ? `<button class="btn sm primary" data-a="openPReport" data-k="${esc(pk)}" data-t="${esc(name)}"${pitcherGames(pk).length ? '' : ' disabled'}>Pitcher report</button>` : ''}<button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
+  return `<div class="pageHead"><h2>${esc(name)}</h2><div class="row noprint">${scopeSelect('teamPScope', sc, options)}<div class="seg">${hands}</div>${pk !== 'all' ? `<button class="btn sm primary" data-a="openPReport" data-k="${esc(pk)}" data-t="${esc(name)}"${pitcherGames(pk).length ? '' : ' disabled'}>Pitcher report</button>` : ''}</div></div>
     ${statBoxes([['Pitches', P.n], ['Strike%', pctStr(P.strikes, P.n)], ['1st-pitch K%', pctStr(P.fpS, P.fpN)], ['IP', P.ip], ['K', P.k], ['BB/HBP', P.bb + P.hbp], ['Hits', P.h], ['Whiff%', pctStr(P.whiffs, P.swings)], ['Games', P.games]])}
     <div class="card"><h2>What we throw in each count</h2><p class="muted small">Row = count before the pitch. Outlined = most-used pitch.</p>${mixTable(precs)}</div>
     <div class="card"><h2>How each pitch did</h2>${pitcherPitchTable(byPitch(precs))}</div>
@@ -304,14 +306,14 @@ function renderTeamPage(tk, opps) {
   const S = hitterSummary(abs);
   const nk = teamNoteKey(o.name);
   return `<div class="pageHead"><h2>${esc(o.name)}</h2><div class="row noprint">${scopeSelect('teamTScope', sc, options)}
-      <button class="btn sm primary" data-a="openCard" data-t="${esc(o.name)}">Dugout card</button><button class="btn sm" data-a="rosterOpen" data-t="${esc(o.name)}">Roster</button><button class="btn sm" data-a="exportTeam" data-k="${esc(o.key)}">Excel for ${esc(o.name)}</button><button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
+      <button class="btn sm primary" data-a="openCard" data-t="${esc(o.name)}">Dugout card</button><button class="btn sm" data-a="rosterOpen" data-t="${esc(o.name)}">Roster</button><button class="btn sm" data-a="exportTeam" data-k="${esc(o.key)}">Excel for ${esc(o.name)}</button></div></div>
     ${statBoxes([['Games', games.length], ['PA', S.pa], ['AVG', avg3(S.h, S.ab)], ['K', S.k], ['BB/HBP', S.bb + S.hbp], ['XBH', S.d2 + S.d3 + S.hr], ['GB%', pctStr(S.con.GB, S.ipN)], ['1st-pitch swing', pctStr(S.fpSwing, S.fpN)], ['Whiff%', pctStr(S.whiffs, S.swings)]])}
     <div class="card"><h2>Hitters</h2><p class="muted small noprint">Tap a hitter for the full scouting card.</p>${hitterRowsTable(groups, { link: true })}</div>
+    <div class="card"><h2>How each of our pitches did vs them</h2>${pitcherPitchTable(byPitch(pitches))}</div>
     <div class="grid2">
       <div class="card"><h2>Team spray</h2>${sprayBlock(abs, 'sprayMid')}</div>
-      <div class="card"><h2>How each of our pitches did vs them</h2>${pitcherPitchTable(byPitch(pitches))}
-        <div class="secTitle" style="margin-top:12px">Team notes</div>
-        <textarea class="note" data-note="${esc(nk)}" placeholder="Bunts a lot, runs on first move…">${esc(notes[nk] || '')}</textarea></div>
+      <div class="card"><h2>Team notes</h2>
+        <textarea class="note" data-note="${esc(nk)}" style="min-height:200px; margin-top:10px" placeholder="Bunts a lot, runs on first move…">${esc(notes[nk] || '')}</textarea></div>
     </div>
     <div class="printOnly">${groups.filter(gr => !isPlaceholder(gr.name)).map(gr => {
       const precs = pitches.filter(x => x.hkey === gr.hkey);
@@ -334,7 +336,7 @@ function renderHitterPage(hk, oppName) {
   const name = r0.hname, bats = r0.bats;
   const nk = hitterNoteKey(oppName, name);
   return `<div class="pageHead"><h2>${r0.num ? '#' + esc(r0.num) + ' ' : ''}${esc(name)} <span class="tag">${esc(bats)}</span> <span class="muted small">${esc(oppName)}</span></h2>
-      <div class="row noprint"><button class="btn sm" data-a="teamSel" data-t="team" data-k="${esc(norm(oppName))}">← ${esc(oppName)}</button>${scopeSelect('teamHScope', sc, options)}<button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
+      <div class="row noprint"><button class="btn sm" data-a="teamSel" data-t="team" data-k="${esc(norm(oppName))}">← ${esc(oppName)}</button>${scopeSelect('teamHScope', sc, options)}</div></div>
     ${hitterSummaryBoxes(hitterSummary(recs), bats)}
     <div class="grid2">
       <div class="card"><h2>Spray</h2>${sprayBlock(recs, 'sprayMid')}</div>
