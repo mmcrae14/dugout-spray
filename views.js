@@ -286,7 +286,7 @@ function renderPitcherPage(pk, opps) {
     const S = pitcherSummary(ps);
     return `<tr><td class="tl">${esc(fmtDate(g.date))} vs ${esc(g.opponent)}</td><td>${S.n}</td><td>${pctStr(S.strikes, S.n)}</td><td>${S.ip}</td><td>${S.bf}</td><td>${S.k}</td><td>${S.bb + S.hbp}</td><td>${S.h}</td></tr>`;
   }).filter(Boolean);
-  return `<div class="pageHead"><h2>${esc(name)}</h2><div class="row noprint">${scopeSelect('teamPScope', sc, options)}<div class="seg">${hands}</div><button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
+  return `<div class="pageHead"><h2>${esc(name)}</h2><div class="row noprint">${scopeSelect('teamPScope', sc, options)}<div class="seg">${hands}</div>${pk !== 'all' ? `<button class="btn sm primary" data-a="openPReport" data-k="${esc(pk)}" data-t="${esc(name)}"${pitcherGames(pk).length ? '' : ' disabled'}>Pitcher report</button>` : ''}<button class="btn sm" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save this report as a file to Drive or Files">Save as file</button></div></div>
     ${statBoxes([['Pitches', P.n], ['Strike%', pctStr(P.strikes, P.n)], ['1st-pitch K%', pctStr(P.fpS, P.fpN)], ['IP', P.ip], ['K', P.k], ['BB/HBP', P.bb + P.hbp], ['Hits', P.h], ['Whiff%', pctStr(P.whiffs, P.swings)], ['Games', P.games]])}
     <div class="card"><h2>What we throw in each count</h2><p class="muted small">Row = count before the pitch. Outlined = most-used pitch.</p>${mixTable(precs)}</div>
     <div class="card"><h2>How each pitch did</h2>${pitcherPitchTable(byPitch(precs))}</div>
@@ -521,4 +521,136 @@ function dugoutCardHTML(oppName) {
     ${also}
     <div class="dcFoot">${CONTACTS.map(c => `<span><i style="background:${c.color}"></i>${c.label}</span>`).join('')}<span>● filled = hit · ○ open = out</span><span class="right">Lineup order from the most recent game (${esc(fmtDate(latest.date))})</span></div>
   </div>`;
+}
+
+/* ---------------- Pitcher report: one pitcher, one game, data only ----------------
+   Page 1: counting + rate lines, each pitch, pitch by count. Page 2: after 3 pitches, batter results,
+   balls in play, inning by inning. Page 3: every batter. "Season" = every game charted for him. */
+const PR_CGROUPS = [
+  { label: 'First pitch', sub: '0-0', test: (b, s) => b === 0 && s === 0 },
+  { label: 'Ahead', sub: '0-1, 0-2, 1-2', test: (b, s) => s > b },
+  { label: 'Even', sub: '1-1, 2-2', test: (b, s) => b === s && b > 0 },
+  { label: 'Behind', sub: '1-0, 2-0, 2-1, 3-0, 3-1', test: (b, s) => b > s && !(b === 3 && s === 2) },
+  { label: 'Full', sub: '3-2', test: (b, s) => b === 3 && s === 2 }
+];
+const prReached = ab => !!(ab.end && (isHit(ab) || ab.end.type === 'BB' || ab.end.type === 'HBP' || ab.end.type === 'CI' || (ab.end.type === 'IP' && ab.end.result === 'ROE')));
+// Games our pitcher (by name) threw in, newest first
+function pitcherGames(pk) { return sortGames(allGames().filter(g => g.pitchers.some(p => norm(p.name) === pk) && g.atBats.some(a => a.pitches.some(p => norm(pitcherName(g, p.pid)) === pk)))); }
+// Every number on the report for one pitcher over a set of games.
+// Batters (and their results) belong to whoever threw the last pitch of the at-bat.
+function pitcherReportData(games, pk) {
+  const { abs, pitches } = collect(games);
+  const precs = pitches.filter(x => x.pkey === pk);
+  const ABs = abs.filter(r => r.ab.end && r.ab.end.type !== 'NR' && r.ab.pitches.length && norm(r.pname) === pk).map(r => r.ab);
+  const H = ABs.filter(isHit);
+  return {
+    S: pitcherSummary(precs), precs, ABs, n: precs.length,
+    cnt: r => precs.filter(x => x.p.r === r).length,
+    bf: ABs.length, outs: ABs.reduce((t, a) => t + outsOn(a), 0),
+    ab: ABs.filter(isOfficialAB).length, H,
+    tb: H.reduce((t, a) => t + ({ '1B': 1, '2B': 2, '3B': 3, HR: 4 })[a.end.result], 0),
+    k: ABs.filter(a => a.end.type === 'K').length, bb: ABs.filter(a => a.end.type === 'BB').length, hbp: ABs.filter(a => a.end.type === 'HBP').length,
+    ip: ABs.filter(a => a.end.type === 'IP'),
+    saw3: ABs.filter(a => a.pitches.length >= 3),
+    two3: ABs.filter(a => a.pitches.length >= 3 && a.pitches.slice(0, 3).filter(p => isStrike(p.r)).length >= 2),
+    short: ABs.filter(a => a.pitches.length <= 3),
+    six: ABs.filter(a => a.pitches.length >= 6),
+    after3: (b, s) => ABs.filter(a => a.pitches.length >= 4 && a.pitches[3].b === b && a.pitches[3].s === s)
+  };
+}
+function pitcherReportHTML(pname, gameId) {
+  const pk = norm(pname);
+  const g = loadGame(gameId);
+  if (!g) return '<div class="empty">Game not found.</div>';
+  const seasonGames = pitcherGames(pk);
+  const R = pitcherReportData([g], pk), Z = pitcherReportData(seasonGames, pk);
+  const pc = (n, d) => d ? Math.round(100 * n / d) + '%' : '—';
+  const avg = (n, d) => d ? (n / d).toFixed(3).replace(/^0/, '') : '—';
+  const ipStr = o => `${Math.floor(o / 3)}.${o % 3}`;
+  const perInn = r => r.outs ? (r.n / (r.outs / 3)).toFixed(1) : '—';
+  const perBF = r => r.bf ? (r.n / r.bf).toFixed(1) : '—';
+  const whip = r => r.outs ? ((r.bb + r.H.length) / (r.outs / 3)).toFixed(2) : '—';
+  const obp = r => avg(r.H.length + r.bb + r.hbp, r.ab + r.bb + r.hbp);
+  const bip = r => r.ip.filter(a => a.end.result !== 'HR');
+  const babip = r => avg(bip(r).filter(isHit).length, bip(r).length);
+  // 1-2-3 inning: three batters in the inning, all his, all retired (a fielder's choice puts the batter on base)
+  let one23 = 0;
+  { const by = {}; for (const a of g.atBats) { if (!a.end || a.end.type === 'NR') continue; (by[a.inning] = by[a.inning] || []).push(a); }
+    for (const k in by) { const l = by[k]; if (l.length === 3 && l.every(a => R.ABs.includes(a) && isOutAB(a) && a.end.result !== 'FC')) one23++; } }
+  const box = (v, k, sub) => `<div><div class="v">${v}</div><div class="k">${k}</div><div class="s">${sub || '&nbsp;'}</div></div>`;
+  const ss = v => `season ${v}`;
+  const xbh = R.H.filter(a => a.end.result !== '1B').length;
+  const line1 = [box(ipStr(R.outs), 'Innings'), box(R.n, 'Pitches'), box(R.bf, 'Batters'), box(perInn(R), 'Pitches / inning', ss(perInn(Z))), box(perBF(R), 'Pitches / batter', ss(perBF(Z))),
+    box(R.k, 'K'), box(R.bb, 'BB'), box(R.hbp, 'HBP'), box(R.H.length, 'Hits', xbh ? `${xbh} extra-base` : ''), box(one23, '1-2-3 innings')].join('');
+  const line2 = [box(pc(R.S.strikes, R.n), 'Strike %', ss(pc(Z.S.strikes, Z.n))), box(pc(R.S.fpS, R.S.fpN), '1st-pitch strike %', ss(pc(Z.S.fpS, Z.S.fpN))),
+    box(pc(R.cnt('CS') + R.cnt('SS'), R.n), 'CSW %', ss(pc(Z.cnt('CS') + Z.cnt('SS'), Z.n))), box(pc(R.S.whiffs, R.S.swings), 'Whiff %', ss(pc(Z.S.whiffs, Z.S.swings))),
+    box(pc(R.k, R.bf), 'K %', ss(pc(Z.k, Z.bf))), box(pc(R.bb, R.bf), 'BB %', ss(pc(Z.bb, Z.bf))), box(whip(R), 'WHIP', ss(whip(Z))),
+    box(avg(R.H.length, R.ab), 'Opp AVG', ss(avg(Z.H.length, Z.ab))), box(obp(R), 'Opp OBP', ss(obp(Z))), box(avg(R.tb, R.ab), 'Opp SLG', ss(avg(Z.tb, Z.ab)))].join('');
+
+  // Each pitch
+  const BP = byPitch(R.precs);
+  const tot = BP.reduce((o, t) => { for (const k of ['n', 'B', 'CS', 'SS', 'F', 'X', 'HBP', 'hits', 'k']) o[k] += t[k] || 0; return o; }, { n: 0, B: 0, CS: 0, SS: 0, F: 0, X: 0, HBP: 0, hits: 0, k: 0 });
+  const pRow = (t, label, cls) => `<tr class="${cls || ''}"><td>${label}</td><td>${t.n}</td><td>${pc(t.n, tot.n)}</td><td>${pc(t.n - t.B - t.HBP, t.n)}</td><td>${pc(t.CS + t.SS, t.n)}</td><td>${t.B + t.HBP}</td><td>${t.CS}</td><td>${t.SS}</td><td>${t.F}</td><td>${t.X}</td><td>${t.hits}</td><td>${t.k}</td></tr>`;
+  const pitchTable = `<table class="prT"><thead><tr><th>Pitch</th><th>Thrown</th><th>Usage</th><th>Strike %</th><th>CSW %</th><th>Balls</th><th>Called str.</th><th>Swing &amp; miss</th><th>Foul</th><th>In play</th><th>Hits</th><th>K</th></tr></thead><tbody>
+    ${BP.map(t => pRow(t, esc(t.code))).join('')}${pRow(tot, 'Total', 'prTot')}</tbody></table>`;
+  const codes = BP.map(t => t.code);
+  const countTable = `<table class="prT"><thead><tr><th>Count</th>${codes.map(c => `<th>${esc(c)}</th>`).join('')}<th>Total</th></tr></thead><tbody>${PR_CGROUPS.map(gp => {
+    const xs = R.precs.filter(x => gp.test(x.p.b, x.p.s));
+    return `<tr><td>${gp.label} <span class="prCs">${gp.sub}</span></td>${codes.map(c => { const n = xs.filter(x => x.p.code === c).length; return `<td>${n || '<span class="prZ">·</span>'}</td>`; }).join('')}<td class="prRt">${xs.length}</td></tr>`;
+  }).join('')}</tbody></table>`;
+
+  // Results rows: Out (includes K and fielder's choice) + Hits + BB/HBP + Error/CI = Batters
+  const rr = (label, list, cls) => `<tr class="${cls || ''}"><td>${label}</td><td>${list.length}</td><td>${list.filter(isOutAB).length}</td><td>${list.filter(a => a.end.type === 'K').length}</td><td>${list.filter(isHit).length}</td><td>${list.filter(a => a.end.type === 'BB' || a.end.type === 'HBP').length}</td><td>${list.filter(a => a.end.type === 'CI' || (a.end.type === 'IP' && a.end.result === 'ROE')).length}</td></tr>`;
+  const rHead = first => `<thead><tr><th>${first}</th><th>Batters</th><th>Out</th><th>K</th><th>Hits</th><th>BB / HBP</th><th>Error / CI</th></tr></thead>`;
+  const a3 = `<div class="prBoxes">
+      <div><div class="k">2 of first 3 pitches strikes</div><div class="v">${R.two3.length} of ${R.saw3.length} · ${pc(R.two3.length, R.saw3.length)}</div><div class="s">Batters who saw 3+ pitches · season ${pc(Z.two3.length, Z.saw3.length)}</div></div>
+      <div><div class="k">At-bats over in 3 pitches or fewer</div><div class="v">${R.short.length} of ${R.bf} · ${pc(R.short.length, R.bf)}</div><div class="s">season ${pc(Z.short.length, Z.bf)}</div></div>
+      <div><div class="k">At-bats of 6+ pitches</div><div class="v">${R.six.length} of ${R.bf}</div><div class="s">season ${pc(Z.six.length, Z.bf)}</div></div>
+    </div>
+    <table class="prT">${rHead('Where the at-bat stood after 3 pitches')}<tbody>
+      ${rr('Over in 1–3 pitches', R.short)}${rr('0-2', R.after3(0, 2))}${rr('1-2', R.after3(1, 2))}${rr('2-1', R.after3(2, 1))}${rr('3-0', R.after3(3, 0))}${rr('All batters', R.ABs, 'prTot')}
+    </tbody></table>`;
+  const fpNotInPlay = R.ABs.filter(a => a.pitches[0].r !== 'X' && a.pitches[0].r !== 'HBP');
+  const lead = []; { const seen = new Set(); for (const a of g.atBats) { if (!a.end || a.end.type === 'NR' || seen.has(a.inning)) continue; seen.add(a.inning); if (R.ABs.includes(a)) lead.push(a); } }
+  const resTable = `<table class="prT">${rHead('Batters')}<tbody>
+    ${rr('After 0-1', fpNotInPlay.filter(a => a.pitches[0].r !== 'B'))}${rr('After 1-0', fpNotInPlay.filter(a => a.pitches[0].r === 'B'))}
+    ${rr('Got to 2 strikes', R.ABs.filter(a => a.pitches.some(p => p.s === 2) || a.end.type === 'K'))}${rr('Got to 3 balls', R.ABs.filter(a => a.pitches.some(p => p.b === 3) || a.end.type === 'BB'))}
+    ${rr('Leadoff batter of inning', lead)}</tbody></table>`;
+  const bt = R.ip.filter(a => a.end.contact);
+  const bRow = (k, label) => { const l = bt.filter(a => a.end.contact === k); return `<tr><td>${label}</td><td>${l.length}</td><td>${pc(l.length, bt.length)}</td><td>${l.filter(isHit).length}</td></tr>`; };
+  const bipTable = `<table class="prT"><thead><tr><th>Ball in play</th><th>Total</th><th>%</th><th>Hits</th></tr></thead><tbody>
+    ${bRow('GB', 'Ground ball')}${bRow('LD', 'Line drive')}${bRow('FB', 'Fly ball')}${bRow('PU', 'Pop up')}${bRow('BU', 'Bunt')}
+    <tr class="prTot"><td>BABIP</td><td colspan="3">${babip(R)} <span class="prCs">season ${babip(Z)}</span></td></tr></tbody></table>`;
+  const inns = [...new Set(R.ABs.map(a => a.inning))].sort((a, b) => a - b);
+  const innTable = `<table class="prT"><thead><tr><th>Inning</th><th>Batters</th><th>Pitches</th><th>Strike %</th><th>K</th><th>BB</th><th>HBP</th><th>H</th></tr></thead><tbody>${inns.map(i => {
+    const L = R.ABs.filter(a => a.inning === i), ps = R.precs.filter(x => x.ab.inning === i);
+    return `<tr><td>${inningLabel(i)}</td><td>${L.length}</td><td>${ps.length}</td><td>${pc(ps.filter(x => isStrike(x.p.r)).length, ps.length)}</td><td>${L.filter(a => a.end.type === 'K').length}</td><td>${L.filter(a => a.end.type === 'BB').length}</td><td>${L.filter(a => a.end.type === 'HBP').length}</td><td>${L.filter(isHit).length}</td></tr>`;
+  }).join('')}</tbody></table>`;
+  const logRows = R.ABs.map((a, i) => {
+    const h = hitter(g, a.batterId);
+    const mine = a.pitches.filter(p => norm(pitcherName(g, p.pid)) === pk);
+    return `<tr><td>${i + 1}</td><td>${inningLabel(a.inning)}</td><td class="prL">${h.num ? '#' + esc(h.num) + ' ' : ''}${esc(h.name)} <span class="prCs">${esc(h.bats || 'R')}</span></td><td>${mine.length}</td><td class="prL prSeq">${mine.map(p => `<span class="prPP">${esc(p.code)}<i>${PR_SHORT[p.r]}</i></span>`).join('')}</td><td class="prL">${esc(endLabel(a))}</td></tr>`;
+  }).join('');
+
+  const head = pg => `<div class="prHead"><div><h1>${esc(pname)}</h1><div class="prSub">vs ${esc(g.opponent)} · ${esc(fmtDate(g.date))}</div></div><div class="prRight">Pitcher report · page ${pg} of 3<br>Dugout Spray</div></div>`;
+  const foot = txt => `<div class="prFoot"><span>${txt}</span><span class="prRight">Printed ${esc(fmtDate(todayISO()))}</span></div>`;
+  return `<div class="prPage">${head(1)}
+      <div class="prLine">${line1}</div>
+      <div class="prLine">${line2}</div>
+      <div><div class="prH2">Each pitch</div>${pitchTable}</div>
+      <div><div class="prH2">Pitch thrown by count</div>${countTable}</div>
+      ${foot(`Strike = called, swinging, foul or in play; balls include HBP. CSW = called strikes + swing &amp; miss ÷ pitches. Whiff = swing &amp; miss ÷ swings. K% / BB% ÷ batters. WHIP = (BB + H) ÷ innings. Opp AVG / SLG ÷ at-bats; OBP = (H + BB + HBP) ÷ (AB + BB + HBP); sacrifices aren't charted, so they count as at-bats. Innings count outs on his batters only. Season = ${seasonGames.length} game${seasonGames.length === 1 ? '' : 's'} charted for him.`)}
+    </div>
+    <div class="prPage">${head(2)}
+      <div><div class="prH2">After 3 pitches</div>${a3}</div>
+      <div><div class="prH2">Batter results</div>${resTable}</div>
+      <div class="prTwo"><div><div class="prH2">Balls in play</div>${bipTable}</div><div><div class="prH2">Inning by inning</div>${innTable}</div></div>
+      ${foot(`Out includes strikeouts (K is shown separately as well) and fielder's choices. Out + Hits + BB/HBP + Error/CI = Batters. After 0-1 / 1-0 = first pitch a strike / a ball, not put in play. BABIP = hits on balls in play (not HR) ÷ balls in play. 1-2-3 inning = three batters, three outs, nobody reached. Hits and K count on the pitch that ended the at-bat; a batter belongs to the pitcher who threw his last pitch.`)}
+    </div>
+    <div class="prPage">${head(3)}
+      <div><div class="prH2">Every batter</div>
+      <table class="prT prLog"><thead><tr><th>#</th><th>Inn</th><th class="prL">Batter</th><th>Pitches</th><th class="prL">Sequence</th><th class="prL">Result</th></tr></thead><tbody>${logRows || '<tr><td colspan="6" class="prL">No batters.</td></tr>'}</tbody></table>
+      <div class="prNote">B ball · CS called strike · SS swing &amp; miss · F foul · IP in play · HBP hit by pitch</div></div>
+      ${foot('')}
+    </div>`;
 }

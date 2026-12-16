@@ -4,8 +4,9 @@
 
 /* ---------------- UI state ---------------- */
 const ui = {
-  tab: 'home',              // 'home' | 'chart' (Game day) | 'scout' (opponents) | 'pitchers' | 'data' (rosters & data) | 'card' (dugout card)
+  tab: 'home',              // 'home' | 'chart' (Game day) | 'scout' (opponents) | 'pitchers' | 'data' (rosters & data) | 'card' (dugout card) | 'preport' (pitcher report)
   cardOpp: null,           // opponent shown on the Dugout card
+  prep: null,              // pitcher report: { pk, name, gameId }
   code: null, res: null,   // a pitch is logged once both are picked (either order)
   flow: null,              // ball-in-play flow: { abId, stage: 'field'|'contact', spray, contact }
   leftView: 'spray',       // Game day left panel: 'spray' | 'scout' (this hitter) | 'pitcher' (today) | 'team' (today)
@@ -134,6 +135,7 @@ function render() {
   else if (ui.tab === 'chart') html = renderChart();
   else if (ui.tab === 'scout' || ui.tab === 'pitchers') html = renderTeams(ui.tab);
   else if (ui.tab === 'card') html = `<div class="dcWrap" data-keep="dcard">${dugoutCardHTML(ui.cardOpp)}</div>`;
+  else if (ui.tab === 'preport') html = `<div class="prWrap" data-keep="prep">${pitcherReportHTML(ui.prep.name, ui.prep.gameId)}</div>`;
   else html = renderGames();
   main.innerHTML = html;
   main.querySelectorAll('[data-keep]').forEach(el => {
@@ -150,7 +152,8 @@ function renderTop() {
     : '');
   if (ui.tab !== 'chart' || !game) {
     const live = game && !game.endedAt && ui.tab !== 'chart' ? `<button class="btn sm" data-a="tab" data-v="chart">▶ Back to game</button>` : '';
-    const card = ui.tab === 'card' ? `<button class="btn sm" data-a="cardBack">← ${esc(ui.cardOpp)}</button><button class="btn sm primary" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save the card as a file to Drive or Files">Save as file</button>` : '';
+    const card = ui.tab === 'card' ? `<button class="btn sm" data-a="cardBack">← ${esc(ui.cardOpp)}</button><button class="btn sm primary" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save the card as a file to Drive or Files">Save as file</button>`
+      : ui.tab === 'preport' ? `<button class="btn sm" data-a="prBack">← ${esc(ui.prep.name)}</button><select class="inp prPick" data-change="prGame" aria-label="Game">${pitcherGames(ui.prep.pk).map(g => `<option value="${esc(g.id)}" ${g.id === ui.prep.gameId ? 'selected' : ''}>${esc(fmtDate(g.date))} vs ${esc(g.opponent)}</option>`).join('')}</select><button class="btn sm primary" data-a="print">Print / PDF</button><button class="btn sm" data-a="saveReport" title="Save the report as a file to Drive or Files">Save as file</button>` : '';
     return `${home}<div class="secName">${esc(SECTIONS[ui.tab] || '')}</div><div class="spacer"></div>${card}${backup}${live}`;
   }
   const g = game;
@@ -172,7 +175,7 @@ function renderTop() {
 }
 
 /* ---------------- Home ---------------- */
-const SECTIONS = { chart: 'Game day', scout: 'Scout opponents', pitchers: 'Our pitchers', data: 'Rosters & data', card: 'Dugout card' };
+const SECTIONS = { chart: 'Game day', scout: 'Scout opponents', pitchers: 'Our pitchers', data: 'Rosters & data', card: 'Dugout card', preport: 'Pitcher report' };
 const ICONS = {
   scout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>',
   pitchers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>',
@@ -656,6 +659,7 @@ function restoreFromFile(file) {
 }
 async function saveReport() {
   if (ui.tab === 'card') return saveCard();
+  if (ui.tab === 'preport') return savePReport();
   const src = document.querySelector('.tmain');
   if (!src) return;
   let css = '';
@@ -691,6 +695,20 @@ async function saveCard() {
 <body><div class="dcWrap">${card.outerHTML}</div></body></html>`;
   const res = await shareFile(new Blob([html], { type: 'text/html' }), `dugout-card-${slugify(ui.cardOpp) || 'team'}.html`, 'text/html');
   if (res !== 'cancelled') toast('Dugout card file created');
+}
+
+async function savePReport() {
+  const pages = document.querySelectorAll('.prPage');
+  if (!pages.length) return;
+  let css = '';
+  try { css = await (await fetch('app.css')).text(); } catch (e) { /* offline with no cache: plain file */ }
+  const g = loadGame(ui.prep.gameId);
+  const title = `${ui.prep.name} pitcher report ${g ? g.date + ' vs ' + g.opponent : ''}`.trim();
+  const html = `<!doctype html><html lang="en" data-theme="sun"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} — Dugout Spray</title><style>${css}\nhtml,body{overflow:auto!important;height:auto!important;background:#fff}</style></head>
+<body><div class="prWrap">${[...pages].map(p => p.outerHTML).join('')}</div></body></html>`;
+  const res = await shareFile(new Blob([html], { type: 'text/html' }), `pitcher-report-${slugify(`${ui.prep.name} ${g ? g.date + ' vs ' + g.opponent : ''}`) || 'pitcher'}.html`, 'text/html');
+  if (res !== 'cancelled') toast('Pitcher report file created');
 }
 
 /* ---------------- modals ---------------- */
@@ -1392,12 +1410,22 @@ const actions = {
   teamSel(d) { if (d.t === 'pitcher') ui.teams.psel = { t: d.t, k: d.k }; else ui.teams.osel = { t: d.t, k: d.k }; ui.teams.tscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
   openCard(d) { ui.cardOpp = d.t; ui.tab = 'card'; render(); const w = document.querySelector('.dcWrap'); if (w) w.scrollTop = 0; },
   cardBack() { ui.tab = 'scout'; ui.teams.osel = { t: 'team', k: norm(ui.cardOpp) }; render(); },
+  // Pitcher report: opens on the game picked on his page if he pitched in it, else his latest game
+  openPReport(d) {
+    const gs = pitcherGames(d.k);
+    if (!gs.length) return toast('No charted pitches for this pitcher yet');
+    const sc = ui.teams.pscope, picked = sc.startsWith('game:') && gs.find(g => g.id === sc.slice(5));
+    ui.prep = { pk: d.k, name: d.t, gameId: (picked || gs[0]).id };
+    ui.tab = 'preport'; render(); const w = document.querySelector('.prWrap'); if (w) w.scrollTop = 0;
+  },
+  prBack() { ui.tab = 'pitchers'; ui.teams.psel = { t: 'pitcher', k: ui.prep.pk }; render(); },
   openHitter(d) { ui.tab = 'scout'; ui.teams.osel = { t: 'hitter', k: d.k, opp: d.opp }; ui.teams.hscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
   teamHand(d) { ui.teams.hand = d.v; render(); }
 };
 // <select> changes
 const changes = {
   teamPScope(v) { ui.teams.pscope = v; render(); },
+  prGame(v) { ui.prep.gameId = v; render(); const w = document.querySelector('.prWrap'); if (w) w.scrollTop = 0; },
   teamTScope(v) { ui.teams.tscope = v; render(); },
   teamHScope(v) { ui.teams.hscope = v; render(); },
   exportScope(v) { ui.exportScope = v; },
