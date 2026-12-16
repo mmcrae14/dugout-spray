@@ -180,12 +180,26 @@ svg.field .f-line { stroke: var(--chalk); stroke-width: 0.45; fill: none; }
 svg.field .f-fence { stroke: var(--chalk); stroke-width: 0.8; fill: none; opacity: 0.8; }
 svg.field .f-guide { stroke: var(--chalk); stroke-width: 0.25; stroke-dasharray: 1 1.2; opacity: 0.35; fill: none; }
 svg.field .f-base { fill: #fff; }
+svg.field .f-track { fill: var(--dirt); opacity: 0.45; }
+svg.field .f-depth { stroke: var(--chalk); stroke-width: 0.25; stroke-dasharray: 0.6 1.4; opacity: 0.4; fill: none; }
+svg.field .f-lane { stroke: var(--chalk); stroke-width: 0.2; stroke-dasharray: 0.6 1.4; opacity: 0.3; fill: none; }
+svg.field .f-pos { fill: none; stroke: var(--chalk); stroke-width: 0.3; opacity: 0.55; }
+svg.field .f-posl { fill: var(--chalk); opacity: 0.55; font-size: 2.2px; font-weight: 700; text-anchor: middle; }
 svg.field .f-lbl { fill: var(--chalk); opacity: 0.45; font-size: 3px; font-weight: 700; text-anchor: middle; }
 svg.field .dot { stroke-width: 0.55; }
 svg.field .dot.hit { stroke: #fff; }
 svg.field .dot.out { fill: #0b1220; stroke-width: 0.9; }
 svg.field .dot.past { opacity: 0.4; }
 svg.field .dotn { font-size: 2.3px; font-weight: 800; text-anchor: middle; dominant-baseline: central; fill: #fff; pointer-events: none; }
+svg[data-field] { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+svg.field .placing { fill: #fff; stroke: #000; stroke-width: 0.4; }
+.loupe { position: fixed; left: 0; top: 0; z-index: 60; width: 132px; height: 132px; border-radius: 50%; overflow: hidden; pointer-events: none;
+  border: 3px solid #fff; box-shadow: 0 6px 20px rgba(0,0,0,0.55); background: var(--panel); }
+.loupe svg { width: 100%; height: 100%; display: block; }
+.loupe svg .placing { stroke-width: 0.15; }
+.loupe .lx, .loupe .ly { position: absolute; background: rgba(255,255,255,0.75); box-shadow: 0 0 0 0.5px rgba(0,0,0,0.35); }
+.loupe .lx { left: 0; right: 0; top: 50%; height: 1px; }
+.loupe .ly { top: 0; bottom: 0; left: 50%; width: 1px; }
 svg.field .pending { fill: #fff; stroke: #000; stroke-width: 0.4; animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.45; } }
 

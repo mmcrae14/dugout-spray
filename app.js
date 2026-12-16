@@ -333,7 +333,7 @@ function renderChart() {
     const armed = !!ui.flow;
     const fieldMsg = ui.flow ? (ui.flow.stage === 'field' ? 'Tap where the ball went' : (ui.flow.spray ? 'Tap again to move it' : '')) : '';
     leftMain = `<div class="fieldWrap ${armed ? 'armed' : ''}">
-      ${fieldSVG(dots, { interactive: true, pending: ui.flow && ui.flow.spray })}
+      ${fieldSVG(dots, { interactive: true, ref: true, pending: ui.flow && ui.flow.spray })}
       ${fieldMsg ? `<div class="fieldMsg">${fieldMsg}</div>` : ''}
       ${legendHTML()}
     </div>`;
@@ -1459,17 +1459,84 @@ document.addEventListener('change', e => {
   if (k && changes[k]) { try { changes[k](e.target.value, e.target); } catch (err) { console.error(err); toast('Something went wrong: ' + err.message); } }
 });
 
-// Field taps (pointerdown so it feels instant)
-document.addEventListener('pointerdown', e => {
-  const svg = e.target.closest && e.target.closest('svg[data-field]');
-  if (!svg || !ui.flow) return;
+// Placing a ball in play. A quick tap places the dot where the finger lands. Press and slide shows a
+// magnifier above the finger (so the finger doesn't hide the spot); lift to place the dot.
+const LOUPE = 132, LOUPE_ZOOM = 2;
+let place = null;
+function fieldPoint(svg, e) {
   const ctm = svg.getScreenCTM();
-  if (!ctm) return;
+  if (!ctm) return null;
   const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
-  ui.flow.spray = { x: clamp01(pt.x / FW), y: clamp01(pt.y / FH) };
+  return { x: clamp01(pt.x / FW), y: clamp01(pt.y / FH) };
+}
+function placeMove(e) {
+  const sp = fieldPoint(place.svg, e);
+  if (!sp) return;
+  place.sp = sp;
+  const cx = sp.x * FW, cy = sp.y * FH;
+  place.dot.setAttribute('cx', cx); place.dot.setAttribute('cy', cy);
+  if (!place.loupe) return;
+  // the field area shown in the loupe, centered on the finger
+  const u = place.unitsPerPx * LOUPE / LOUPE_ZOOM;
+  place.lsvg.setAttribute('viewBox', `${cx - u / 2} ${cy - u / 2} ${u} ${u}`);
+  place.ldot.setAttribute('cx', cx); place.ldot.setAttribute('cy', cy);
+  let top = e.clientY - LOUPE - 36;
+  if (top < 8) top = e.clientY + 36;
+  const left = Math.max(8, Math.min(window.innerWidth - LOUPE - 8, e.clientX - LOUPE / 2));
+  place.loupe.style.transform = `translate(${left}px, ${top}px)`;
+}
+function showLoupe(e) {
+  if (!place || place.loupe) return;
+  const l = document.createElement('div');
+  l.className = 'loupe';
+  const s = place.svg.cloneNode(true);
+  s.removeAttribute('data-field');
+  s.querySelectorAll('.pending, .placing').forEach(n => n.remove());
+  const d = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  d.setAttribute('class', 'placing'); d.setAttribute('r', '0.9');
+  s.appendChild(d);
+  l.appendChild(s);
+  l.insertAdjacentHTML('beforeend', '<i class="lx"></i><i class="ly"></i>');
+  document.body.appendChild(l);
+  Object.assign(place, { loupe: l, lsvg: s, ldot: d });
+  placeMove(e);
+}
+function placeEnd(commit) {
+  if (!place) return;
+  clearTimeout(place.timer);
+  if (place.loupe) place.loupe.remove();
+  const p = place; place = null;
+  if (!commit || !ui.flow) { p.dot.remove(); if (ui.flow) render(); return; }
+  ui.flow.spray = p.sp;
   if (ui.flow.stage === 'field') ui.flow.stage = 'contact';
   render();
+}
+document.addEventListener('pointerdown', e => {
+  const svg = e.target.closest && e.target.closest('svg[data-field]');
+  if (!svg || !ui.flow || place) return;
+  const sp = fieldPoint(svg, e);
+  if (!sp) return;
+  e.preventDefault();
+  try { svg.setPointerCapture(e.pointerId); } catch (_) {}
+  svg.querySelectorAll('.pending').forEach(n => n.remove());
+  const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  dot.setAttribute('class', 'placing'); dot.setAttribute('r', '2.1');
+  svg.appendChild(dot);
+  const r = svg.getBoundingClientRect();
+  // field units per screen pixel (the field keeps its shape, so use the tighter fit)
+  const unitsPerPx = Math.max(FW / r.width, FH / r.height);
+  place = { svg, id: e.pointerId, sp, dot, unitsPerPx, x: e.clientX, y: e.clientY, loupe: null };
+  place.timer = setTimeout(() => { if (place) showLoupe(place.last || e); }, 160);
+  placeMove(e);
 });
+document.addEventListener('pointermove', e => {
+  if (!place || e.pointerId !== place.id) return;
+  place.last = e;
+  if (!place.loupe && Math.hypot(e.clientX - place.x, e.clientY - place.y) > 6) showLoupe(e);
+  placeMove(e);
+});
+document.addEventListener('pointerup', e => { if (place && e.pointerId === place.id) { placeMove(e); placeEnd(true); } });
+document.addEventListener('pointercancel', e => { if (place && e.pointerId === place.id) placeEnd(false); });
 
 // Typing: notes save as you type; search boxes filter in place (no re-render, keeps the keyboard up)
 let noteTimer = null;

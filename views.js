@@ -14,13 +14,15 @@ function fieldSVG(dots, opts) {
   p.push(`<polygon class="f-infgrass" points="50,75.4 60.6,65.3 50,54.7 39.4,65.3"/>`);
   p.push(`<circle class="f-dirt" cx="50" cy="65.9" r="1.9"/>`);
   p.push(`<line class="f-guide" x1="41.98" y1="48.06" x2="32.92" y2="14.25"/><line class="f-guide" x1="58.02" y1="48.06" x2="67.08" y2="14.25"/>`);
+  if (opts.ref) p.push(fieldRefMarks());
   p.push(`<line class="f-line" x1="50" y1="78" x2="3.33" y2="31.33"/><line class="f-line" x1="50" y1="78" x2="96.67" y2="31.33"/>`);
   p.push(`<path class="f-fence" d="M3.33 31.33 A66 66 0 0 1 96.67 31.33"/>`);
   for (const [x, y] of [[62.7, 65.3], [50, 52.6], [37.3, 65.3]]) {
     p.push(`<rect class="f-base" x="${x - 0.9}" y="${y - 0.9}" width="1.8" height="1.8" transform="rotate(45 ${x} ${y})"/>`);
   }
   p.push(`<polygon class="f-base" points="49,77.3 51,77.3 51,78.3 50,79.2 49,78.3"/>`);
-  p.push(`<text class="f-lbl" x="19" y="34">LF</text><text class="f-lbl" x="50" y="20">CF</text><text class="f-lbl" x="81" y="34">RF</text>`);
+  if (opts.interactive) p.push(fielderMarks());
+  else p.push(`<text class="f-lbl" x="19" y="34">LF</text><text class="f-lbl" x="50" y="20">CF</text><text class="f-lbl" x="81" y="34">RF</text>`);
   for (const d of dots) {
     const cx = (d.x * FW).toFixed(2), cy = (d.y * FH).toFixed(2);
     const col = CONTACT_COLOR[d.contact] || 'var(--muted)';
@@ -32,6 +34,26 @@ function fieldSVG(dots, opts) {
   if (opts.pending) p.push(`<circle class="pending" cx="${(opts.pending.x * FW).toFixed(2)}" cy="${(opts.pending.y * FH).toFixed(2)}" r="2.4"/>`);
   p.push('</svg>');
   return p.join('');
+}
+// Reference marks for judging where a ball went. Scale: 1 unit is about 5 ft (90 ft bases, fence about 330 ft).
+// Angle 0 is straight to center field; negative is toward left field.
+function fieldPt(r, deg) { const a = deg * Math.PI / 180; return [HOME.x + r * Math.sin(a), HOME.y - r * Math.cos(a)]; }
+function fieldArc(r) { const [x1, y1] = fieldPt(r, -45), [x2, y2] = fieldPt(r, 45); return `M${x1.toFixed(2)} ${y1.toFixed(2)} A${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`; }
+function fieldRefMarks() {
+  const p = [];
+  // warning track: a band just inside the fence
+  const [a1, b1] = fieldPt(66, -45), [a2, b2] = fieldPt(66, 45), [c2, d2] = fieldPt(62.5, 45), [c1, d1] = fieldPt(62.5, -45);
+  p.push(`<path class="f-track" d="M${a1.toFixed(2)} ${b1.toFixed(2)} A66 66 0 0 1 ${a2.toFixed(2)} ${b2.toFixed(2)} L${c2.toFixed(2)} ${d2.toFixed(2)} A62.5 62.5 0 0 0 ${c1.toFixed(2)} ${d1.toFixed(2)} Z"/>`);
+  // depth: in front of the outfielders, and behind them
+  p.push(`<path class="f-depth" d="${fieldArc(44)}"/><path class="f-depth" d="${fieldArc(57)}"/>`);
+  // extra lanes between the gap lines and the foul lines
+  for (const deg of [-30, 30]) { const [x1, y1] = fieldPt(33, deg), [x2, y2] = fieldPt(62.5, deg); p.push(`<line class="f-lane" x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}"/>`); }
+  return p.join('');
+}
+// Where each fielder normally stands (charting field only)
+const FIELDERS = [['LF', 51, -28], ['CF', 52, 0], ['RF', 51, 28], ['SS', 29, -13], ['2B', 29, 13], ['3B', 22, -37], ['1B', 22, 37]];
+function fielderMarks() {
+  return FIELDERS.map(([k, r, deg]) => { const [x, y] = fieldPt(r, deg); return `<circle class="f-pos" cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="1.2"/><text class="f-posl" x="${x.toFixed(2)}" y="${(y - 2.2).toFixed(2)}">${k}</text>`; }).join('');
 }
 function legendHTML() {
   return `<div class="legend">${CONTACTS.map(c => `<span><i style="background:${c.color}"></i>${c.k}</span>`).join('')}<span>● hit ○ out</span></div>`;
@@ -46,7 +68,7 @@ function sprayBlock(recs, cls) {
   const dots = recs.map(r => dotFromAB(r.ab, r.g, 0, false)).filter(Boolean);
   // smaller dots when there are many, so a team's chart doesn't turn into one blob
   const dotR = dots.length > 60 ? 1.35 : dots.length > 30 ? 1.65 : undefined;
-  return `<div class="fieldWrap ${cls || 'sprayBig'}">${fieldSVG(dots, { dotR })}${legendHTML()}${dots.length ? '' : '<div class="fieldMsg muted-msg">No balls in play yet</div>'}</div>`;
+  return `<div class="fieldWrap ${cls || 'sprayBig'}">${fieldSVG(dots, { dotR, ref: true })}${legendHTML()}${dots.length ? '' : '<div class="fieldMsg muted-msg">No balls in play yet</div>'}</div>`;
 }
 
 /* ---------------- small builders ---------------- */
