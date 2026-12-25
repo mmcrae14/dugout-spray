@@ -2,7 +2,7 @@
    Loaded first; the other scripts share these top-level names. */
 'use strict';
 
-const VERSION = '2.9.1';
+const VERSION = '2.9.2';
 const K = {
   settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes',
   game: id => 'ds2.game.' + id
@@ -157,13 +157,23 @@ function putRoster(team, players) {
   return r;
 }
 // Hitters are told apart by name, so two players who share one need the number in the name ("John Smith 22").
-function splitSameNames(players) {
-  const seen = new Map();
-  return players.map(p => {
-    const k = norm(p.name), first = seen.get(k);
-    if (!first) { seen.set(k, p); return p; }
-    return p.num && p.num !== first.num ? Object.assign({}, p, { name: `${p.name} ${p.num}` }) : p;
+// The player already on the roster under the plain name keeps it, whatever order the new list is in.
+// "unclear" lists names that appear twice without different numbers: those stay one player and the coach is told.
+function splitSameNames(players, team) {
+  const cur = (getRoster(team) || { players: [] }).players, unclear = [], split = [];
+  const known = n => cur.find(x => norm(x.name) === norm(n));
+  const out = players.map(p => {
+    const group = players.filter(x => norm(x.name) === norm(p.name)), full = `${p.name} ${p.num}`;
+    if (p.num && known(full)) return Object.assign({}, p, { name: full });
+    if (group.length < 2) return p;
+    const plain = known(p.name);
+    const keeper = (plain && plain.num && group.find(x => x.num === plain.num)) || group[0];
+    if (p === keeper) return p;
+    if (!p.num || !keeper.num || p.num === keeper.num) { if (!unclear.includes(p.name)) unclear.push(p.name); return p; }
+    split.push(full);
+    return Object.assign({}, p, { name: full });
   });
+  return { players: out, unclear, split };
 }
 // Merge players into a team's roster by name: new names are added; # / position / grade / bats are
 // updated when the incoming row has them. Returns counts.
@@ -220,7 +230,7 @@ function rebuildIndex() {
 function validGame(g) {
   return !!(g && typeof g.id === 'string' && g.id && Array.isArray(g.atBats) && Array.isArray(g.order) && g.order.length &&
     g.hitters && typeof g.hitters === 'object' && Array.isArray(g.pitchers) && g.pitchers.length &&
-    g.atBats.every(a => a && Array.isArray(a.pitches)));
+    g.atBats.every(a => a && Array.isArray(a.pitches) && a.pitches.every(p => p && typeof p === 'object')));
 }
 // Stricter check for games coming from a backup file: anything the screens can't show is turned away.
 function safeToRestore(g) {
@@ -230,7 +240,7 @@ function safeToRestore(g) {
     ['inning', 'outs', 'curSlot'].every(k => Number.isInteger(g[k]) && g[k] >= 0) &&
     g.order.every(id => obj(g.hitters[id])) && Object.values(g.hitters).every(h => obj(h) && str(h.name)) &&
     g.pitchers.every(p => obj(p) && id(p.id) && str(p.name)) &&
-    g.atBats.every(a => id(a.id) && a.pitches.every(p => obj(p) && str(p.code) && Object.hasOwn(PR_LABEL, p.r)) &&
+    g.atBats.every(a => id(a.id) && (a.inning == null || Number.isFinite(a.inning)) && a.pitches.every(p => obj(p) && str(p.code) && Object.prototype.hasOwnProperty.call(PR_LABEL, p.r)) &&
       (a.end == null || (obj(a.end) && str(a.end.type) && (!a.end.spray || (Number.isFinite(a.end.spray.x) && Number.isFinite(a.end.spray.y)))))) &&
     (g.scout == null || (obj(g.scout) && str(g.scout.team) && id(g.scout.other) && (g.scout.side === 'away' || g.scout.side === 'home')));
 }
@@ -275,6 +285,7 @@ function saveGame(g) {
 function saveRaw(g) {
   // keeps the game's own updatedAt (used by restore). False when the iPad had no room: nothing is changed then.
   try { localStorage.setItem(K.game(g.id), JSON.stringify(g)); } catch (e) { return false; }
+  if (unsaved.delete(K.game(g.id))) saveWarning();   // an older copy that was refused must not come back over this one
   cache.set(g.id, g);
   const s = summary(g);
   const i = index.findIndex(x => x.id === g.id);

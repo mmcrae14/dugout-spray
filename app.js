@@ -92,11 +92,14 @@ function setGame(g) {
 }
 
 /* ---------------- pitch logging ---------------- */
-// A double tap must not log a second pitch: right after a save, another tap on the same spot is ignored.
+// A double tap must not log a second pitch: right after a save, another tap where that button was is ignored.
+// (The screen may have changed under the finger, so it goes by the place, not the button.)
 let lastTap = null, savedTap = null;
-function holdSpot() { if (lastTap) savedTap = { x: lastTap.x, y: lastTap.y, t: performance.now() }; }
+function holdSpot() { savedTap = lastTap && { r: lastTap, t: performance.now() }; }
 function isDoubleTap(e) {
-  return !!(savedTap && e.detail > 0 && performance.now() - savedTap.t < 400 && Math.hypot(e.clientX - savedTap.x, e.clientY - savedTap.y) < 30);
+  if (!savedTap || !(e.detail > 0) || performance.now() - savedTap.t > 400) return false;
+  const r = savedTap.r;
+  return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
 }
 function tapCode(code) {
   if (ui.flow) return;
@@ -1024,7 +1027,7 @@ function placePlayer(p, i) {
       if (back) row.hid = back.id;                                    // re-entry keeps his record
       else if (old.hid && !old.name) row.hid = old.hid;               // naming a "Hitter 3" placeholder
       if (old.hid && old.name && old.hid !== row.hid) row.oldHid = old.hid;   // substitution
-      else if (old.oldHid && !row.hid) row.oldHid = old.oldHid;
+      else if (old.oldHid && old.oldHid !== row.hid) row.oldHid = old.oldHid;
     }
     rows[i] = row;
   }
@@ -1065,6 +1068,7 @@ function saveSetup() {
   if (st.mode === 'scout') return saveScoutSetup(st);
   if (!st.opponent.trim()) { toast('Enter the opponent'); return; }
   st.opponent = teamSpelling(st.opponent);
+  if (st.mode === 'edit' && game.scout && norm(st.opponent) === norm(game.scout.team)) { toast('Pick two different teams'); return; }
   // Everyone in the lineup goes on the team's roster (numbers and bats kept up to date).
   const named = st.rows.filter(r => r.name.trim()).map(r => ({ name: r.name.trim(), num: (r.num || '').trim(), bats: r.bats }));
   if (named.length) mergeRoster(st.opponent, named);
@@ -1366,7 +1370,7 @@ function endInning() {
 }
 const actions = {
   noop() {},
-  tab(d) { ui.tab = d.v; render(); },
+  tab(d) { holdSpot(); ui.tab = d.v; render(); },
   closeModal() { closeModal(); render(); },
   undo() { closeModal(); undo(); },
   code(d) { tapCode(d.v); },
@@ -1485,7 +1489,7 @@ const actions = {
     if (!name) { toast('Type the player’s name'); $('#apName').focus(); return; }
     st.opponent = teamSpelling(st.opponent);
     const same = teamPlayers(st.opponent).find(p => norm(p.name) === norm(name));
-    if (same && num && same.num && same.num !== num && confirm(`${same.name} is already #${same.num}. Is #${num} a different player?\n\nOK adds “${name} ${num}” as a new player. Cancel keeps one player and changes the number to #${num}.`)) name = `${name} ${num}`;
+    if (same && num && same.num !== num && confirm(`${same.name} is already on this team${same.num ? ' as #' + same.num : ' with no number'}. Is #${num} a different player?\n\nOK adds “${name} ${num}” as a new player. Cancel keeps one player and makes him #${num}.`)) name = `${name} ${num}`;
     mergeRoster(st.opponent, [{ name, num }]);
     st.focus = '#apNum';
     placePlayer({ name, num, bats: '' }, st.sel);
@@ -1520,7 +1524,10 @@ const actions = {
     const R = ui.rost;
     const team = R.team.trim();
     if (!team) { toast('Enter the team name'); return; }
-    const res = mergeRoster(teamSpelling(team), splitSameNames(R.preview || []));
+    const names = splitSameNames(R.preview || [], teamSpelling(team));
+    const res = mergeRoster(teamSpelling(team), names.players);
+    if (names.split.length) alert(`Some players share a name, so the number was added to keep their stats apart: ${names.split.join(', ')}.`);
+    if (names.unclear.length) alert(`Listed twice without different numbers, so kept as one player: ${names.unclear.join(', ')}.\n\nIf they are two players, tap Edit roster and add the second one with his number in the name.`);
     toast(`Roster saved for ${teamSpelling(team)}: ${res.added} added${res.updated ? `, ${res.updated} updated` : ''}`);
     if (R.fromEdit) { const back = R.back; openRoster(team, 'edit', back); return; }
     if (!R.back) { openRoster(team, 'edit', false); return; }
@@ -1548,7 +1555,7 @@ const actions = {
     renderSetup();
     toast('Copied lineup from ' + fmtDate(prev.date));
   },
-  saveSetup() { saveSetup(); },
+  saveSetup() { holdSpot(); saveSetup(); },
   scoutGame() { openSetup('scout'); },
   suSide(d) { readSetup(); const st = ui.setup; if (!st || st.side === d.v) return; swapSide(st); renderSetup(); },
   endGame() {
@@ -1561,9 +1568,11 @@ const actions = {
   },
   openGame(d) {
     if (ui.flow) { toast('Finish or cancel the ball in play first'); return; }
+    holdSpot();
     let g = loadGame(d.id);
     const o = scoutOther(g);
-    if (o && (o.updatedAt || 0) > (g.updatedAt || 0)) g = o;   // scouted game: open the half that was being charted
+    const half = x => 2 * x.inning + (x.scout.side === 'home' ? 1 : 0);
+    if (o && ((o.updatedAt || 0) > (g.updatedAt || 0) || (o.updatedAt === g.updatedAt && half(o) < half(g)))) g = o;   // scouted game: open the half that was being charted
     if (!g) { toast('Could not open that game'); return; }
     setGame(g);
     ui.tab = 'chart';
@@ -1670,7 +1679,7 @@ document.addEventListener('click', e => {
   if (!fn || el.dataset.a === 'noop') return;
   e.preventDefault();
   if (isDoubleTap(e)) return;
-  lastTap = e.detail > 0 ? { x: e.clientX, y: e.clientY } : null;
+  lastTap = e.detail > 0 ? el.getBoundingClientRect() : null;
   try { fn(el.dataset, el, e); } catch (err) { console.error(err); toast('Something went wrong: ' + err.message); }
 });
 document.addEventListener('change', e => {
@@ -1871,15 +1880,15 @@ window.addEventListener('error', e => { console.error(e.error || e.message); });
 
 /* ---------------- boot ---------------- */
 rebuildIndex();
-{
+try {
   const cur = lsGet(K.current, null);
   const g = (cur && loadGame(cur)) || loadGame(latestGameId());
   setGame(g || null);
   // A game in progress (not marked final, charted in the last 12 hours) opens straight to Game day.
   const s = g && index.find(x => x.id === g.id);
   if (g && !g.endedAt && s && Date.now() - (s.updatedAt || 0) < 12 * 3600 * 1000) ui.tab = 'chart';
-}
-try { render(); } catch (err) {
+  render();
+} catch (err) {
   // a game that can't be shown must never lock the coach out of the rest
   console.error(err);
   setGame(null); ui.tab = 'data';
@@ -1917,7 +1926,8 @@ async function checkForUpdate(manual) {
     }
     if (updateAvailable !== before) {   // redraw only for news, and never over a box being typed in
       const el = document.activeElement;
-      if (!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && !place) render();
+      const typing = (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) || [...document.querySelectorAll('#main input, #main textarea')].some(x => x.value !== x.defaultValue);
+      if (!typing && !place) render();
     }
   } catch (e) {
     if (manual) toast('No internet here — check for updates when you have a connection');
@@ -1927,14 +1937,14 @@ async function updateApp() {
   if (ui.flow) { toast('Finish or cancel the ball in play first'); return; }
   if (!navigator.onLine) { toast('Update needs internet — your games are safe, try again with a connection'); return; }
   if (!confirm('Update the app now? It reloads in a few seconds. Your games, notes and settings stay on this iPad.')) return;
-  toast('Updating… keep the app open');
+  banner('Updating… keep the app open. This can take a minute.');
   // The version on this iPad stays in place until every file of the new one is saved, so losing signal can't break the app.
-  const failed = () => toast('The update did not finish. Nothing changed: keep using the app and try again later.');
+  const failed = () => { saveWarning(); toast('The update did not finish. Nothing changed: keep using the app and try again later.'); };
   try {
     const res = await fetch('sw.js?check=' + Date.now(), { cache: 'no-store' });
     const m = res.ok && (await res.text()).match(/dugout-spray-v([\d.]+)/);
     if (!m) { failed(); return; }
-    if (m[1] === VERSION) { updateAvailable = null; await ensureOfflineCopy(); toast(`You have the latest version (${VERSION})`); render(); return; }
+    if (m[1] === VERSION) { updateAvailable = null; await ensureOfflineCopy(); saveWarning(); toast(`You have the latest version (${VERSION})`); render(); return; }
     const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
     if (reg) {
       const saved = async v => await caches.has('dugout-spray-v' + v) ? (await (await caches.open('dugout-spray-v' + v)).keys()).length : 0;
@@ -1950,6 +1960,7 @@ async function updateApp() {
       if (!all.every(r => r.ok)) { failed(); return; }
     }
   } catch (e) { console.error(e); failed(); return; }
+  saveWarning();
   if (ui.flow || !$('#modal').hidden) { toast('Update ready. It will load the next time you open the app.'); return; }   // don't interrupt charting
   location.replace(location.pathname + '?updated=' + Date.now());
 }
