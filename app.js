@@ -826,6 +826,7 @@ function openSetup(mode) {
       mode, opponent: game.opponent, date: game.date, pitcher: '', sel: null, posFor: null, filter: '',
       rows: game.order.map(id => { const h = hitter(game, id); return { hid: id, was: id, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', pos: h.pos || '', bats: h.bats || 'R' }; })
     };
+    if (game.date === todayISO() && !game.endedAt) syncRowNums();   // today's game follows the roster; older games keep the numbers worn then
   } else if (mode === 'scout') {
     // Scout a game: two lineups. The side being edited lives in the usual fields; the other waits in st.other.
     const side = () => ({ opponent: '', rows: Array.from({ length: 9 }, EMPTY_ROW), sel: 0, posFor: null, filter: '', pitcher: '' });
@@ -1020,7 +1021,9 @@ function placePlayer(p, i) {
   const j = rows.findIndex(r => r.name && norm(r.name) === norm(p.name));
   if (j === i) { st.sel = null; renderSetup(); return; }
   if (j >= 0) {
+    const gap = !rows[i].name && !rows[i].hid;   // filling a spot someone was taken out of: he takes over that spot's count
     [rows[i], rows[j]] = [rows[j], rows[i]];   // already batting: the two spots trade places
+    if (gap) [rows[i].was, rows[j].was] = [rows[j].was, rows[i].was];
   } else {
     const old = rows[i];
     const row = { hid: null, name: p.name, num: p.num || '', pos: old.name ? old.pos : (old.pos || defaultPos(p)), bats: p.bats || 'R' };
@@ -1062,6 +1065,15 @@ function previousLineup(opp) {
   const games = sortGames(allGames().filter(g => norm(g.opponent) === norm(opp) && (!game || g.id !== game.id || ui.setup.mode === 'new')));
   return games[0] || null;
 }
+// The lineup's players for the roster. A player already on the roster keeps the number it has there:
+// the lineup may have come from an older game.
+function lineupPlayers(side) {
+  const have = (getRoster(side.opponent) || { players: [] }).players;
+  return side.rows.filter(r => r.name.trim()).map(r => {
+    const name = r.name.trim(), on = have.some(p => norm(p.name) === norm(name));
+    return { name, num: on ? '' : (r.num || '').trim(), bats: r.bats };
+  });
+}
 function saveSetup() {
   readSetup();
   const st = ui.setup;
@@ -1073,8 +1085,8 @@ function saveSetup() {
   const upNow = st.mode === 'edit' ? curBid(game) : null;
   const spotCut = !!upNow && !st.rows.some(r => r.hid === upNow || r.was === upNow);   // the spot that is up was taken off the end
   if (spotCut && ui.flow) { toast('Finish or cancel the ball in play before removing this spot'); return; }
-  // Everyone in the lineup goes on the team's roster (numbers and bats kept up to date).
-  const named = st.rows.filter(r => r.name.trim()).map(r => ({ name: r.name.trim(), num: (r.num || '').trim(), bats: r.bats }));
+  // Everyone in the lineup goes on the team's roster.
+  const named = lineupPlayers(st);
   if (named.length) mergeRoster(st.opponent, named);
   if (st.mode === 'new') {
     const g = newGameObj({ opponent: st.opponent, date: st.date, pitcherName: st.pitcher, rows: st.rows });
@@ -1133,7 +1145,7 @@ function saveScoutSetup(st) {
   A.opponent = teamSpelling(A.opponent); H.opponent = teamSpelling(H.opponent);
   if (norm(A.opponent) === norm(H.opponent)) { toast('Pick two different teams'); return; }
   for (const side of [A, H]) {
-    const named = side.rows.filter(r => r.name.trim()).map(r => ({ name: r.name.trim(), num: (r.num || '').trim(), bats: r.bats }));
+    const named = lineupPlayers(side);
     if (named.length) mergeRoster(side.opponent, named);
   }
   // a team's starter: typed in, or whoever is at P in its lineup
@@ -1301,10 +1313,10 @@ function saveRosterEdits() {
   if (twin) { toast(`Two players are named ${twin.name}. Add the number to one name, like “${twin.name} ${twin.num || '22'}”.`); return; }
   // renamed players: update the open lineup builder too
   const before = getRoster(R.orig || team);
-  if (before && ui.setup) for (const p of players) {
-    const o = before.players.find(x => x.id === p.id);
-    if (!o) continue;
-    for (const r of ui.setup.rows) if (r.name && norm(r.name) === norm(o.name)) { r.name = p.name; if (p.num) r.num = p.num; }
+  if (before && ui.setup) for (const r of ui.setup.rows) {
+    const o = r.name && before.players.find(x => norm(x.name) === norm(r.name));
+    const p = o && players.find(x => x.id === o.id);
+    if (p) { r.name = p.name; if (p.num) r.num = p.num; }
   }
   if (R.orig && norm(R.orig) !== norm(team)) { delete rosters[norm(R.orig)]; if (settings.ourTeam === norm(R.orig)) settings.ourTeam = ''; }
   putRoster(teamSpelling(team) === team ? team : team, players);
@@ -1514,9 +1526,10 @@ const actions = {
     st.opponent = teamSpelling(st.opponent);
     const same = teamPlayers(st.opponent).find(p => norm(p.name) === norm(name));
     if (same && num && same.num !== num && confirm(`${same.name} is already on this team${same.num ? ' as #' + same.num : ' with no number'}. Is #${num} a different player?\n\nOK adds “${name} ${num}” as a new player. Cancel keeps one player and makes him #${num}.`)) name = `${name} ${num}`;
+    const renum = !!num && (st.sel == null || (!!same && same.num !== num));
     mergeRoster(st.opponent, [{ name, num }]);
     if (num) syncRowNums();
-    if (num && st.sel == null && st.rows.some(r => norm(r.name) === norm(name))) {   // already batting: only his number changed
+    if (renum && st.rows.some(r => norm(r.name) === norm(name))) {   // already batting: only his number changed
       st.focus = '#apNum'; st.clearFilter = true; renderSetup(); toast(`${name} is #${num}`); return;
     }
     st.focus = '#apNum';
@@ -1581,6 +1594,7 @@ const actions = {
     if (!prev) { toast(ui.setup.opponent ? 'No earlier game vs ' + ui.setup.opponent : 'Enter the opponent first'); return; }
     ui.setup.rows = prev.order.map(id => { const h = hitter(prev, id); return { hid: null, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', pos: h.pos || '', bats: h.bats || 'R' }; });
     ui.setup.sel = null;
+    syncRowNums();
     renderSetup();
     toast('Copied lineup from ' + fmtDate(prev.date));
   },
