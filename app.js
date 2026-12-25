@@ -1109,7 +1109,7 @@ function saveSetup() {
     st.rows.forEach((r, i) => {
       if (!r.was || order.includes(r.was)) return;
       const open = openAB(g, r.was), own = openAB(g, order[i]);
-      if (own && (!open || r.was !== curBid(g))) return;
+      if (own ? (!open || r.was !== curBid(g)) : order[i] === curBid(g)) return;   // the hitter who is up keeps his own count, even 0-0
       if (own) Object.assign(own, { end: { type: 'NR' }, endT: Date.now() });   // an old unfinished count of his can't stand in for the live one
       if (open) { open.batterId = order[i]; open.subFor = r.was; }
     });
@@ -1269,11 +1269,25 @@ function renderRoster() {
     <div class="pf">${R.orig ? '<button class="btn danger" data-a="rosterDelete" style="margin-right:auto">Delete roster</button>' : ''}<button class="btn ghost" data-a="rosterBack">Cancel</button><button class="btn primary" data-a="rosterSave">Save roster</button></div>
   </div>`, true);
 }
+// A number changed on the roster while the lineup window is open: show it in the batting order too,
+// or saving the lineup would put the old number back.
+function syncRowNums() {
+  const st = ui.setup;
+  for (const side of [st, st && st.other]) {
+    if (!side || !side.opponent || !getRoster(side.opponent)) continue;
+    const list = getRoster(side.opponent).players;
+    for (const r of side.rows) {
+      const p = r.name.trim() && list.find(x => norm(x.name) === norm(r.name));
+      if (p && p.num) r.num = p.num;
+    }
+  }
+}
 function rosterDone(team) {
   const R = ui.rost;
   ui.rost = null;
   if (R && R.back && ui.setup) {
     if (team && (!ui.setup.opponent.trim() || norm(ui.setup.opponent) === norm(R.orig) || norm(ui.setup.opponent) === norm(team))) ui.setup.opponent = team;
+    syncRowNums();
     renderSetup();
   } else { closeModal(); render(); }
 }
@@ -1501,6 +1515,10 @@ const actions = {
     const same = teamPlayers(st.opponent).find(p => norm(p.name) === norm(name));
     if (same && num && same.num !== num && confirm(`${same.name} is already on this team${same.num ? ' as #' + same.num : ' with no number'}. Is #${num} a different player?\n\nOK adds “${name} ${num}” as a new player. Cancel keeps one player and makes him #${num}.`)) name = `${name} ${num}`;
     mergeRoster(st.opponent, [{ name, num }]);
+    if (num) syncRowNums();
+    if (num && st.sel == null && st.rows.some(r => norm(r.name) === norm(name))) {   // already batting: only his number changed
+      st.focus = '#apNum'; st.clearFilter = true; renderSetup(); toast(`${name} is #${num}`); return;
+    }
     st.focus = '#apNum';
     placePlayer({ name, num, bats: '' }, st.sel);
   },
