@@ -352,7 +352,7 @@ function endLabel(ab, short) {
     case 'K': return short ? (e.look ? 'Kʟ' : 'K') : (e.look ? 'K looking' : 'K swinging');
     case 'BB': return short ? 'BB' : 'Walk';
     case 'HBP': return 'HBP';
-    case 'NR': return short ? '—' : 'No result (inning ended)';
+    case 'NR': return short ? '—' : 'No result';
     case 'CI': return short ? 'CI' : "Catcher's interference";
     case 'IP': return `${e.contact || ''} ${short ? e.result : (IPR_MAP[e.result] || {}).label || e.result}`.trim();
   }

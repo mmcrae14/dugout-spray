@@ -826,7 +826,9 @@ function openSetup(mode) {
       mode, opponent: game.opponent, date: game.date, pitcher: '', sel: null, posFor: null, filter: '',
       rows: game.order.map(id => { const h = hitter(game, id); return { hid: id, was: id, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', pos: h.pos || '', bats: h.bats || 'R' }; })
     };
-    if (game.date === todayISO() && !game.endedAt) syncRowNums();   // today's game follows the roster; older games keep the numbers worn then
+    // Today's game follows the roster. A finished or older game keeps the numbers worn then, except one changed while this window is open.
+    if (game.date === todayISO() && !game.endedAt) syncRowNums();
+    else ui.setup.seen = rosterNums(game.opponent);
   } else if (mode === 'scout') {
     // Scout a game: two lineups. The side being edited lives in the usual fields; the other waits in st.other.
     const side = () => ({ opponent: '', rows: Array.from({ length: 9 }, EMPTY_ROW), sel: 0, posFor: null, filter: '', pitcher: '' });
@@ -1021,7 +1023,7 @@ function placePlayer(p, i) {
   const j = rows.findIndex(r => r.name && norm(r.name) === norm(p.name));
   if (j === i) { st.sel = null; renderSetup(); return; }
   if (j >= 0) {
-    const gap = !rows[i].name && !rows[i].hid;   // filling a spot someone was taken out of: he takes over that spot's count
+    const gap = [i, j].some(k => rows[k].hid !== rows[k].was);   // someone was taken out of one of these spots: its count stays with the spot
     [rows[i], rows[j]] = [rows[j], rows[i]];   // already batting: the two spots trade places
     if (gap) [rows[i].was, rows[j].was] = [rows[j].was, rows[i].was];
   } else {
@@ -1029,7 +1031,7 @@ function placePlayer(p, i) {
     const row = { hid: null, name: p.name, num: p.num || '', pos: old.name ? old.pos : (old.pos || defaultPos(p)), bats: p.bats || 'R' };
     if (st.mode === 'edit') {
       const back = game && Object.values(game.hitters).find(x => norm(x.name) === norm(p.name) && !rows.some(r => r.hid === x.id));
-      if (back) row.hid = back.id;                                    // re-entry keeps his record
+      if (back) { row.hid = back.id; if (st.seen && back.num && !p.typed) row.num = back.num; }   // re-entry keeps his record (and, in an older game, the number he wore)
       else if (old.hid && !old.name) row.hid = old.hid;               // naming a "Hitter 3" placeholder
       row.was = old.was;   // who had this spot when the window opened: his count goes to whoever ends up here
     }
@@ -1287,12 +1289,18 @@ function syncRowNums() {
   const st = ui.setup;
   for (const side of [st, st && st.other]) {
     if (!side || !side.opponent || !getRoster(side.opponent)) continue;
-    const list = getRoster(side.opponent).players;
+    const list = getRoster(side.opponent).players, seen = side.seen;
     for (const r of side.rows) {
       const p = r.name.trim() && list.find(x => norm(x.name) === norm(r.name));
-      if (p && p.num) r.num = p.num;
+      if (!p || !p.num) continue;
+      if (seen && (seen.team !== norm(side.opponent) || !seen.nums.has(norm(p.name)) || seen.nums.get(norm(p.name)) === p.num)) continue;   // older game: not changed just now
+      r.num = p.num;
     }
+    if (seen) side.seen = rosterNums(side.opponent);
   }
+}
+function rosterNums(team) {
+  return { team: norm(team), nums: new Map((getRoster(team) || { players: [] }).players.map(p => [norm(p.name), p.num])) };
 }
 function rosterDone(team) {
   const R = ui.rost;
@@ -1316,7 +1324,7 @@ function saveRosterEdits() {
   if (before && ui.setup) for (const r of ui.setup.rows) {
     const o = r.name && before.players.find(x => norm(x.name) === norm(r.name));
     const p = o && players.find(x => x.id === o.id);
-    if (p) { r.name = p.name; if (p.num) r.num = p.num; }
+    if (p) { r.name = p.name; if (p.num && p.num !== o.num) r.num = p.num; }
   }
   if (R.orig && norm(R.orig) !== norm(team)) { delete rosters[norm(R.orig)]; if (settings.ourTeam === norm(R.orig)) settings.ourTeam = ''; }
   putRoster(teamSpelling(team) === team ? team : team, players);
@@ -1528,12 +1536,12 @@ const actions = {
     if (same && num && same.num !== num && confirm(`${same.name} is already on this team${same.num ? ' as #' + same.num : ' with no number'}. Is #${num} a different player?\n\nOK adds “${name} ${num}” as a new player. Cancel keeps one player and makes him #${num}.`)) name = `${name} ${num}`;
     const renum = !!num && (st.sel == null || (!!same && same.num !== num));
     mergeRoster(st.opponent, [{ name, num }]);
-    if (num) syncRowNums();
+    if (num) { syncRowNums(); for (const r of st.rows) if (norm(r.name) === norm(name)) r.num = num; }
     if (renum && st.rows.some(r => norm(r.name) === norm(name))) {   // already batting: only his number changed
       st.focus = '#apNum'; st.clearFilter = true; renderSetup(); toast(`${name} is #${num}`); return;
     }
     st.focus = '#apNum';
-    placePlayer({ name, num, bats: '' }, st.sel);
+    placePlayer({ name, num, bats: '', typed: !!num }, st.sel);
   },
   rosterImport() { readSetup(); if (!ui.setup.opponent.trim()) { toast('Enter the opponent first'); return; } ui.setup.opponent = teamSpelling(ui.setup.opponent); openRoster(ui.setup.opponent, 'import', true); },
   rosterEdit() { readSetup(); if (!ui.setup.opponent.trim()) { toast('Enter the opponent first'); return; } ui.setup.opponent = teamSpelling(ui.setup.opponent); openRoster(ui.setup.opponent, 'edit', true); },
