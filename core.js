@@ -71,6 +71,7 @@ function todayISO() {
 }
 function fmtDate(iso) {
   if (!iso) return '';
+  iso = String(iso);
   const [y, m, d] = iso.split('-').map(Number);
   if (!y || !m || !d) return iso;
   const opts = { month: 'short', day: 'numeric' };
@@ -97,28 +98,39 @@ function tally(list) {
 }
 
 /* ---------------- storage ---------------- */
-let saveBlocked = false;
+// Saves the iPad refused, by key, with the data that still needs saving. The warning stays up until every one is saved.
+const unsaved = new Map();
+function saveWarning() {
+  banner(unsaved.size ? '⚠️ NOT SAVED: this iPad’s storage is full or blocked. Keep the app open. Go to Home → Back up now, then delete old games in Rosters & data.' : null);
+}
 function lsGet(k, fb) {
   try { const v = localStorage.getItem(k); return v == null ? fb : JSON.parse(v); } catch (e) { return fb; }
 }
 function lsSet(k, v) {
   try {
     localStorage.setItem(k, JSON.stringify(v));
-    if (saveBlocked) { saveBlocked = false; banner(null); }
+    if (unsaved.delete(k)) saveWarning();
     return true;
   } catch (e) {
-    saveBlocked = true;
-    banner('⚠️ This iPad refused to save (storage full or blocked). Go to Games → Back up now so nothing is lost.');
+    unsaved.set(k, v);
+    saveWarning();
     return false;
   }
 }
-function lsDel(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } }
+function lsDel(k) {
+  try { localStorage.removeItem(k); } catch (e) { /* ignore */ }
+  if (unsaved.delete(k)) saveWarning();
+}
+// After space is freed: save everything that was refused.
+function retryUnsaved() { for (const [k, v] of [...unsaved]) lsSet(k, v); }
 
 const settings = Object.assign(
   { codes: DEFAULT_CODES.slice(), lastBackupAt: 0, hideInstall: false, sun: false },
   lsGet(K.settings, {})
 );
 function saveSettings() { lsSet(K.settings, settings); }
+// Notes, rosters and pop times changed: they need backing up too (games carry their own time).
+function markChanged() { settings.changedAt = Date.now(); saveSettings(); }
 
 let notes = lsGet(K.notes, {});
 // When each note was last edited, so a restore keeps whichever copy is newer.
@@ -126,7 +138,7 @@ let notesT = lsGet('ds2.notesT', {});
 function saveNotes() { lsSet(K.notes, notes); lsSet('ds2.notesT', notesT); }
 // Team info (Scout opponents): catcher pop times. { [team key]: { pops: [{ id, name, num, t, date, at }] } }
 let teamInfo = lsGet('ds2.teaminfo', {});
-function saveTeamInfo() { lsSet('ds2.teaminfo', teamInfo); }
+function saveTeamInfo() { lsSet('ds2.teaminfo', teamInfo); markChanged(); }
 function hitterNoteKey(opp, name) { return norm(opp) + '|' + norm(name); }
 function teamNoteKey(opp) { return norm(opp) + '|__team__'; }
 
@@ -134,7 +146,7 @@ function teamNoteKey(opp) { return norm(opp) + '|__team__'; }
 // { team, updatedAt, players: [{ id, num, name, pos, grade, bats }] }. pos is what the roster lists ("INF, RHP").
 let rosters = lsGet('ds2.rosters', {});
 if (!rosters || typeof rosters !== 'object' || Array.isArray(rosters)) rosters = {};
-function saveRosters() { lsSet('ds2.rosters', rosters); }
+function saveRosters() { lsSet('ds2.rosters', rosters); markChanged(); }
 function getRoster(team) { return rosters[norm(team)] || null; }
 function putRoster(team, players) {
   const name = String(team || '').trim();
@@ -201,6 +213,17 @@ function validGame(g) {
     g.hitters && typeof g.hitters === 'object' && Array.isArray(g.pitchers) && g.pitchers.length &&
     g.atBats.every(a => a && Array.isArray(a.pitches)));
 }
+// Stricter check for games coming from a backup file: anything the screens can't show is turned away.
+function safeToRestore(g) {
+  const obj = x => !!x && typeof x === 'object' && !Array.isArray(x), str = x => typeof x === 'string';
+  return validGame(g) && str(g.date) && str(g.opponent) &&
+    ['inning', 'outs', 'curSlot'].every(k => Number.isInteger(g[k]) && g[k] >= 0) &&
+    g.order.every(id => obj(g.hitters[id])) && Object.values(g.hitters).every(h => obj(h) && str(h.name)) &&
+    g.pitchers.every(p => obj(p) && str(p.id) && str(p.name)) &&
+    g.atBats.every(a => str(a.id) && a.pitches.every(p => obj(p) && str(p.code) && PR_LABEL[p.r]) &&
+      (a.end == null || (obj(a.end) && str(a.end.type) && (!a.end.spray || (Number.isFinite(a.end.spray.x) && Number.isFinite(a.end.spray.y)))))) &&
+    (g.scout == null || (obj(g.scout) && str(g.scout.team) && str(g.scout.other) && (g.scout.side === 'away' || g.scout.side === 'home')));
+}
 function loadGame(id) {
   if (!id) return null;
   if (game && game.id === id) return game;
@@ -227,7 +250,9 @@ function scoutTeams(s) { return s.scout.side === 'away' ? [s.opponent, s.scout.t
 function scoutTitle(s) { const [a, h] = scoutTeams(s); return `${a} @ ${h}`; }
 function halfLabel(g) { return (g.scout.side === 'away' ? '▲ Top ' : '▼ Bot ') + inningLabel(g.inning); }
 function saveGame(g) {
-  g.updatedAt = Date.now();
+  // In a scouted game the half saved last is the live one, so its time is always the newer of the two.
+  const linked = g.scout && index.find(x => x.id === g.scout.other);
+  g.updatedAt = Math.max(Date.now(), linked ? (linked.updatedAt || 0) + 1 : 0);
   const ok = lsSet(K.game(g.id), g);
   const s = summary(g);
   const i = index.findIndex(x => x.id === g.id);
@@ -238,19 +263,20 @@ function saveGame(g) {
   return ok;
 }
 function saveRaw(g) {
-  // keeps the game's own updatedAt (used by restore)
-  lsSet(K.game(g.id), g);
+  // keeps the game's own updatedAt (used by restore). False when the iPad had no room: nothing is changed then.
+  try { localStorage.setItem(K.game(g.id), JSON.stringify(g)); } catch (e) { return false; }
   cache.set(g.id, g);
   const s = summary(g);
   const i = index.findIndex(x => x.id === g.id);
   if (i >= 0) index[i] = s; else index.push(s);
   lsSet(K.index, index);
+  return true;
 }
 function latestGameId() {
   const s = index.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
   return s ? s.id : null;
 }
-function needsBackup() { return index.some(s => (s.updatedAt || 0) > (settings.lastBackupAt || 0)); }
+function needsBackup() { return (settings.changedAt || 0) > (settings.lastBackupAt || 0) || index.some(s => (s.updatedAt || 0) > (settings.lastBackupAt || 0)); }
 
 /* ---------------- game model ---------------- */
 function newGameObj({ opponent, date, pitcherName, rows }) {
@@ -345,7 +371,7 @@ function hkey(g, bid) {
   return isPlaceholder(h.name) ? g.id + '|' + bid : norm(g.opponent) + '|' + norm(h.name);
 }
 function teamGames(opp) { return allGames().filter(g => norm(g.opponent) === norm(opp)); }
-function sortGames(list) { return list.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt); }
+function sortGames(list) { return list.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || b.createdAt - a.createdAt); }
 
 // Flatten games into at-bat records and pitch records with context attached.
 function collect(games) {

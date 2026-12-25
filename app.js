@@ -19,7 +19,8 @@ let undoStack = [];
 let updateAvailable = null;   // newer version number found online (see checkForUpdate)
 
 function pushUndo(label) {
-  undoStack.push({ g: JSON.stringify(game), label });
+  const o = scoutOther(game);   // scouted game: both halves go back together
+  undoStack.push({ g: JSON.stringify(game), o: o ? JSON.stringify(o) : null, label });
   if (undoStack.length > 60) undoStack.shift();
 }
 function mutate(label, fn) {
@@ -65,6 +66,7 @@ function switchHalf(dir) {
 function undo() {
   const snap = undoStack.pop();
   if (!snap) { toast('Nothing to undo'); return; }
+  if (snap.o) saveGame(JSON.parse(snap.o));
   game = JSON.parse(snap.g);
   saveGame(game);
   ui.code = ui.res = null;
@@ -90,6 +92,12 @@ function setGame(g) {
 }
 
 /* ---------------- pitch logging ---------------- */
+// A double tap must not log a second pitch: right after a save, another tap on the same spot is ignored.
+let lastTap = null, savedTap = null;
+function holdSpot() { if (lastTap) savedTap = { x: lastTap.x, y: lastTap.y, t: performance.now() }; }
+function isDoubleTap(e) {
+  return !!(savedTap && e.detail > 0 && performance.now() - savedTap.t < 400 && Math.hypot(e.clientX - savedTap.x, e.clientY - savedTap.y) < 30);
+}
 function tapCode(code) {
   if (ui.flow) return;
   ui.code = (ui.code === code) ? null : code;
@@ -109,6 +117,7 @@ function tryCommit() {
   logPitch(code, r);
 }
 function logPitch(code, r) {
+  holdSpot();
   mutate(`${code} – ${PR_LABEL[r]}`, g => {
     const bid = curBid(g);
     let ab = openAB(g, bid);
@@ -151,6 +160,7 @@ function finishInPlay(result) {
   const f = ui.flow;
   if (!f) return;
   if (!f.contact) { toast('Pick GB / LD / FB / PU / Bunt first'); return; }
+  holdSpot();
   mutate(`${f.contact} ${result}`, g => {
     const ab = g.atBats.find(a => a.id === f.abId);
     if (!ab) return;
@@ -303,6 +313,7 @@ function renderHome() {
     <div class="hFoot">
       <span id="homeOffline"></span>
       <span>${needsBackup() ? `<button class="hAlt warn" data-a="backup">● Back up now</button>${settings.lastBackupAt ? ` · last ${esc(fmtWhen(settings.lastBackupAt))}` : ''}` : settings.lastBackupAt ? `Backed up ${esc(fmtWhen(settings.lastBackupAt))}` : 'Nothing to back up yet'}</span>
+      ${storageBytes() > STORAGE_LIMIT * 0.8 ? '<span class="backupDot">Storage almost full: back up, then delete old games</span>' : ''}
       <span>v${VERSION}</span>
       ${updateAvailable ? `<button class="btn sm primary" data-a="updateApp">⬆ Update to ${esc(updateAvailable)}</button>` : ''}
     </div>
@@ -602,6 +613,7 @@ function storageLineHTML() {
 async function offlineReady() {
   try {
     if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller || !window.caches) return false;
+    if (!await caches.has('dugout-spray-v' + VERSION)) return false;
     const c = await caches.open('dugout-spray-v' + VERSION);   // sw.js CACHE is kept equal to this
     return (await c.keys()).length >= APP_FILES.length;
   } catch (e) { return false; }
@@ -643,28 +655,30 @@ function updatePersistStatus() {
 
 // Share a file (iPad share sheet → Drive / Save to Files); falls back to a download.
 async function shareFile(blob, name, type) {
-  let file = null;
+  let file = null, shareFailed = false;
   try { file = new File([blob], name, { type }); } catch (e) { /* older Safari */ }
   if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); return 'shared'; }
-    catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; }
+    catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; shareFailed = true; }
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
-  return 'downloaded';
+  return shareFailed ? 'unsure' : 'downloaded';
 }
 function slugify(s) { return norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
 
 async function backup() {
+  const stamp = Math.max(Date.now(), ...index.map(s => s.updatedAt || 0));   // changes made while the share sheet is open still need a backup
   const data = { app: 'dugout-spray', v: 2, exportedAt: new Date().toISOString(), settings: { codes: settings.codes, ourTeam: settings.ourTeam || '' }, notes, notesT, rosters, teamInfo, games: allGames() };
   const d = new Date();
   const name = `dugout-spray-backup-${todayISO()}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.json`;
   const res = await shareFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), name, 'application/json');
   if (res === 'cancelled') { toast('Backup cancelled — nothing saved'); return; }
-  settings.lastBackupAt = Date.now();
+  if (res === 'unsure') { toast('Sharing did not work. Look for the file in Downloads, or tap Back up again.'); return; }
+  settings.lastBackupAt = stamp;
   saveSettings();
   toast('Backup file created');
   render();
@@ -682,12 +696,12 @@ function restoreFromFile(file) {
     let data;
     try { data = JSON.parse(reader.result); } catch (e) { toast('That file is not a Dugout Spray backup'); return; }
     if (!data || data.app !== 'dugout-spray' || !Array.isArray(data.games)) { toast('That file is not a Dugout Spray backup'); return; }
-    let added = 0, updated = 0, skipped = 0;
+    let added = 0, updated = 0, skipped = 0, noRoom = 0;
     for (const g of data.games) {
-      if (!validGame(g)) { skipped++; continue; }
+      if (!safeToRestore(g)) { skipped++; continue; }
       const mine = loadGame(g.id);
-      if (!mine) { cache.delete(g.id); saveRaw(g); added++; }
-      else if ((g.updatedAt || 0) > (mine.updatedAt || 0)) { cache.delete(g.id); saveRaw(g); updated++; if (game && game.id === g.id) setGame(g); }
+      if (!mine) { if (saveRaw(g)) added++; else noRoom++; }
+      else if ((g.updatedAt || 0) > (mine.updatedAt || 0)) { if (!saveRaw(g)) { noRoom++; continue; } updated++; undoStack = []; if (game && game.id === g.id) setGame(g); }
     }
     if (data.notes && typeof data.notes === 'object') {
       const bt = (data.notesT && typeof data.notesT === 'object') ? data.notesT : {};
@@ -695,7 +709,7 @@ function restoreFromFile(file) {
         if (typeof v !== 'string' || !v) continue;
         if (!notes[k] || (bt[k] || 0) > (notesT[k] || 0)) { notes[k] = v; notesT[k] = bt[k] || 0; }
       }
-      saveNotes();
+      saveNotes(); markChanged();
     }
     // Pitch buttons: take the backup's list if this iPad still has the default one.
     const bc = data.settings && Array.isArray(data.settings.codes) ? data.settings.codes.filter(c => typeof c === 'string' && c && c !== UNKNOWN) : [];
@@ -723,7 +737,8 @@ function restoreFromFile(file) {
       saveTeamInfo();
     }
     if (!game && index.length) setGame(loadGame(latestGameId()));
-    toast(`Restore done: ${added} added, ${updated} updated${rosterN ? `, ${rosterN} roster${rosterN > 1 ? 's' : ''}` : ''}${skipped ? `, ${skipped} damaged game${skipped > 1 ? 's' : ''} skipped` : ''}`);
+    if (noRoom) alert(`${noRoom} game${noRoom > 1 ? 's were' : ' was'} NOT restored: this iPad's storage is full. Keep the backup file. Delete old games in Rosters & data, then restore again.`);
+    toast(`Restore ${noRoom ? 'not finished' : 'done'}: ${added} added, ${updated} updated${rosterN ? `, ${rosterN} roster${rosterN > 1 ? 's' : ''}` : ''}${skipped ? `, ${skipped} damaged game${skipped > 1 ? 's' : ''} skipped` : ''}`);
     render();
   };
   reader.readAsText(file);
@@ -1068,14 +1083,17 @@ function saveSetup() {
   mutate('Lineup edit', g => {
     g.opponent = st.opponent.trim();
     const o = scoutOther(g);
-    if (o && norm(o.scout.team) !== norm(g.opponent)) { o.scout.team = g.opponent; saveGame(o); }
     g.date = st.date || g.date;
+    if (o && (norm(o.scout.team) !== norm(g.opponent) || o.date !== g.date)) { o.scout.team = g.opponent; o.date = g.date; saveGame(o); }
     const order = [];
     st.rows.forEach((r, i) => {
       const name = r.name.trim() || `Hitter ${i + 1}`;
       if (r.hid && g.hitters[r.hid]) {
         Object.assign(g.hitters[r.hid], { name, num: (r.num || '').trim(), bats: r.bats, pos: (r.pos || '').trim().toUpperCase() });
         order.push(r.hid);
+        // A player put back in mid at-bat takes over the count, same as a new substitute.
+        const open = r.oldHid && r.oldHid !== r.hid && !openAB(g, r.hid) ? openAB(g, r.oldHid) : null;
+        if (open) { open.batterId = r.hid; open.subFor = r.oldHid; }
       } else {
         const id = uid('h');
         g.hitters[id] = { id, name, num: (r.num || '').trim(), bats: r.bats, pos: (r.pos || '').trim().toUpperCase() };
@@ -1333,6 +1351,17 @@ function newAB(g) {
   if (!ab) { ab = { id: uid('ab'), batterId: bid, inning: g.inning, pitches: [], end: null, t: Date.now() }; g.atBats.push(ab); }
   return ab;
 }
+// The inning is over without the hitter finishing (caught stealing, pickoff): next inning, or the other team when scouting.
+function endInning() {
+  ui.code = ui.res = null;
+  mutate('Inning ended', g => {
+    const ab = openAB(g, curBid(g));
+    if (ab) { finishAB(g, ab, { type: 'NR' }); return; }
+    g.inning++; g.outs = 0;
+    if (g.scout) ui.halfDone = true;
+    else toast(`${inningLabel(g.inning)} inning — ${hitter(g, curBid(g)).name} leads off`);
+  });
+}
 const actions = {
   noop() {},
   tab(d) { ui.tab = d.v; render(); },
@@ -1347,8 +1376,24 @@ const actions = {
     ui.code = ui.res = null;
     mutate('Change hitter', g => { g.curSlot = i; });
   },
-  inning(d) { if (game && game.scout) { if (ui.flow) { toast('Finish or cancel the ball in play first'); return; } switchHalf(Number(d.d)); return; } mutate('Inning change', g => { g.inning = Math.max(1, g.inning + Number(d.d)); g.outs = 0; }); },
-  outs() { mutate('Outs change', g => { g.outs = (g.outs + 1) % 3; }); },
+  inning(d) {
+    if (ui.flow) { toast('Finish or cancel the ball in play first'); return; }
+    const dir = Number(d.d), h = hitter(game, curBid(game)), ab = openAB(game, curBid(game));
+    if (dir > 0 && ab && ab.pitches.length) {
+      // the hitter starts over next inning, so his unfinished count can't carry forward
+      if (confirm(`${h.name} is still up (${countAfter(ab).join('-')}). End the inning during this at-bat?\n\n${h.name} will lead off the next inning with a new count.`)) endInning();
+      return;
+    }
+    if (game.scout) { switchHalf(dir); return; }
+    if (game.inning + dir < 1) return;
+    mutate('Inning change', g => { g.inning += dir; g.outs = 0; });
+  },
+  outs() {
+    if (ui.flow) { toast('Finish or cancel the ball in play first'); return; }
+    if (game.outs < 2) { mutate('Outs change', g => { g.outs++; }); return; }
+    if (confirm('Third out: end the inning?\n\nOK ends the inning. Cancel sets the outs back to 0.')) endInning();
+    else mutate('Outs change', g => { g.outs = 0; });
+  },
   togglePast() { ui.showPast = !ui.showPast; render(); },
   leftView(d) { ui.leftView = d.v; render(); },
   noLocation() { if (ui.flow) { ui.flow.stage = 'contact'; ui.flow.spray = null; render(); } },
@@ -1368,15 +1413,8 @@ const actions = {
     toast('Ball in play removed — re-log that pitch');
   },
   more() { openMore(); },
-  endNR() {
-    closeModal();
-    mutate('Inning ended mid at-bat', g => {
-      const ab = openAB(g, curBid(g));
-      if (ab) finishAB(g, ab, { type: 'NR' });
-      else { g.inning++; g.outs = 0; toast(`${inningLabel(g.inning)} inning — ${hitter(g, curBid(g)).name} leads off`); }
-    });
-  },
-  endCI() { closeModal(); mutate("Catcher's interference", g => finishAB(g, newAB(g), { type: 'CI' })); },
+  endNR() { closeModal(); endInning(); },
+  endCI() { closeModal(); ui.code = ui.res = null; mutate("Catcher's interference", g => finishAB(g, newAB(g), { type: 'CI' })); },
   pitcher() { openPitcher(); },
   setPitcher(d) { closeModal(); mutate('Pitcher change', g => { g.pitcherId = d.id; }); toast('Pitching: ' + pitcherName(game, game.pitcherId)); },
   addPitcher() {
@@ -1394,9 +1432,11 @@ const actions = {
   abDetail(d) { openABDetail(d.id); },
   deleteAB(d) {
     if (!confirm('Delete this at-bat and its pitches? (Undo can bring it back.)')) return;
+    const done = game.atBats.some(a => a.id === d.id && a.end);
     closeModal();
     mutate('Delete at-bat', g => { g.atBats = g.atBats.filter(a => a.id !== d.id); });
     ui.flow = null; restoreFlow(); render();
+    if (done) toast('At-bat deleted. Outs, inning and who’s up did not change: check them.');
   },
   newGame() { openSetup('new'); },
   editGame() { if (game) openSetup('edit'); },
@@ -1517,7 +1557,9 @@ const actions = {
   },
   openGame(d) {
     if (ui.flow) { toast('Finish or cancel the ball in play first'); return; }
-    const g = loadGame(d.id);
+    let g = loadGame(d.id);
+    const o = scoutOther(g);
+    if (o && (o.updatedAt || 0) > (g.updatedAt || 0)) g = o;   // scouted game: open the half that was being charted
     if (!g) { toast('Could not open that game'); return; }
     setGame(g);
     ui.tab = 'chart';
@@ -1533,6 +1575,7 @@ const actions = {
     for (const id of both) { lsDel(K.game(id)); cache.delete(id); }
     index = index.filter(x => !both.includes(x.id));
     lsSet(K.index, index);
+    retryUnsaved();
     if (game && both.includes(game.id)) { const next = latestGameId(); setGame(next ? loadGame(next) : null); if (!game) lsDel(K.current); }
     ui.teams.osel = ui.teams.psel = null;
     toast('Game deleted');
@@ -1622,6 +1665,8 @@ document.addEventListener('click', e => {
   const fn = actions[el.dataset.a];
   if (!fn || el.dataset.a === 'noop') return;
   e.preventDefault();
+  if (isDoubleTap(e)) return;
+  lastTap = e.detail > 0 ? { x: e.clientX, y: e.clientY } : null;
   try { fn(el.dataset, el, e); } catch (err) { console.error(err); toast('Something went wrong: ' + err.message); }
 });
 document.addEventListener('change', e => {
@@ -1716,8 +1761,9 @@ document.addEventListener('input', e => {
     const k = t.dataset.note;
     if (t.value.trim()) notes[k] = t.value; else delete notes[k];
     notesT[k] = Date.now();
+    settings.changedAt = Date.now();
     clearTimeout(noteTimer);
-    noteTimer = setTimeout(saveNotes, 300);
+    noteTimer = setTimeout(() => { saveNotes(); saveSettings(); }, 300);
     return;
   }
   if (t.dataset && t.dataset.filter) {
@@ -1738,7 +1784,7 @@ document.addEventListener('input', e => {
     if (empty) empty.hidden = shown > 0;
   }
 });
-document.addEventListener('focusout', e => { if (e.target.dataset && e.target.dataset.note) { clearTimeout(noteTimer); saveNotes(); if (ui.tab === 'chart' && $('#modal').hidden) render(); } });
+document.addEventListener('focusout', e => { if (e.target.dataset && e.target.dataset.note) { clearTimeout(noteTimer); saveNotes(); saveSettings(); if (ui.tab === 'chart' && $('#modal').hidden) render(); } });
 
 // Enter in the lineup builder's "add a player" boxes
 document.addEventListener('keydown', e => {
@@ -1829,7 +1875,13 @@ rebuildIndex();
   const s = g && index.find(x => x.id === g.id);
   if (g && !g.endedAt && s && Date.now() - (s.updatedAt || 0) < 12 * 3600 * 1000) ui.tab = 'chart';
 }
-render();
+try { render(); } catch (err) {
+  // a game that can't be shown must never lock the coach out of the rest
+  console.error(err);
+  setGame(null); ui.tab = 'data';
+  try { render(); toast('The last game could not be shown. Your other games are here.'); }
+  catch (e2) { console.error(e2); banner('⚠️ Something saved on this iPad could not be shown. Do not delete the app. Your games are still stored.'); }
+}
 
 // On an iPad/iPhone Safari tab, data is separate from the Home Screen app and Safari may erase it
 // after 7 days without a visit. Say so every time until they switch.
@@ -1844,8 +1896,11 @@ render();
    version is current (only when there's internet) and offers an Update button. Updating replaces
    the app's files only; games, notes and settings are never touched. */
 async function checkForUpdate(manual) {
+  const before = updateAvailable;
   try {
-    const txt = await (await fetch('sw.js?check=' + Date.now(), { cache: 'no-store' })).text();
+    const res = await fetch('sw.js?check=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) throw new Error('update check: ' + res.status);
+    const txt = await res.text();
     const m = txt.match(/dugout-spray-v([\d.]+)/);
     const latest = m && m[1];
     if (latest && latest !== VERSION) {
@@ -1856,7 +1911,10 @@ async function checkForUpdate(manual) {
       if (manual) toast(`You have the latest version (${VERSION})`);
       ensureOfflineCopy();
     }
-    render();
+    if (updateAvailable !== before) {   // redraw only for news, and never over a box being typed in
+      const el = document.activeElement;
+      if (!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) render();
+    }
   } catch (e) {
     if (manual) toast('No internet here — check for updates when you have a connection');
   }
@@ -1865,16 +1923,30 @@ async function updateApp() {
   if (ui.flow) { toast('Finish or cancel the ball in play first'); return; }
   if (!navigator.onLine) { toast('Update needs internet — your games are safe, try again with a connection'); return; }
   if (!confirm('Update the app now? It reloads in a few seconds. Your games, notes and settings stay on this iPad.')) return;
-  toast('Updating…');
+  toast('Updating… keep the app open');
+  // The version on this iPad stays in place until every file of the new one is saved, so losing signal can't break the app.
+  const failed = () => toast('The update did not finish. Nothing changed: keep using the app and try again later.');
   try {
-    // Pull every file fresh from the website first, so nothing old is reused.
-    const files = ['./', 'index.html', 'app.css', 'core.js', 'xlsx.js', 'views.js', 'app.js', 'manifest.webmanifest', 'sw.js'];
-    await Promise.all(files.map(f => fetch(f, { cache: 'reload' })));
-  } catch (e) { toast('Update needs internet — nothing changed'); return; }
-  try {
-    if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
-    if (window.caches) for (const k of await caches.keys()) if (k.startsWith('dugout-spray')) await caches.delete(k);
-  } catch (e) { /* keep going: a reload still picks up the fresh files */ }
+    const res = await fetch('sw.js?check=' + Date.now(), { cache: 'no-store' });
+    const m = res.ok && (await res.text()).match(/dugout-spray-v([\d.]+)/);
+    if (!m) { failed(); return; }
+    if (m[1] === VERSION) { updateAvailable = null; await ensureOfflineCopy(); toast(`You have the latest version (${VERSION})`); render(); return; }
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg) {
+      const saved = async v => await caches.has('dugout-spray-v' + v) ? (await (await caches.open('dugout-spray-v' + v)).keys()).length : 0;
+      const ready = async () => await saved(m[1]) >= APP_FILES.length && !(await saved(VERSION));   // the old copy is removed only once the new one has taken over
+      reg.update().catch(() => {});
+      const until = Date.now() + 60000;
+      while (!(await ready())) {
+        if (Date.now() > until) { failed(); return; }
+        await new Promise(r => setTimeout(r, 500));
+      }
+    } else {
+      const all = await Promise.all(['./', 'index.html', 'app.css', 'core.js', 'xlsx.js', 'views.js', 'app.js'].map(f => fetch(f, { cache: 'reload' })));
+      if (!all.every(r => r.ok)) { failed(); return; }
+    }
+  } catch (e) { console.error(e); failed(); return; }
+  if (ui.flow || !$('#modal').hidden) { toast('Update ready. It will load the next time you open the app.'); return; }   // don't interrupt charting
   location.replace(location.pathname + '?updated=' + Date.now());
 }
 
