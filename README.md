@@ -35,7 +35,7 @@ The app opens on **Home**: a large card for the game (**Resume game** while one 
 - **Chart each game on one iPad only.** Restore copies whole games: if two iPads both chart the same game, the one saved last wins.
 - Never use the app in a Safari tab on the iPad. Safari keeps separate data and can erase it after 7 days without a visit; the app shows a yellow warning if you do.
 - Deleting the Home Screen icon erases its games. Back up first.
-- The iPad holds about 5 MB, which is roughly 150 games. **Rosters & data → Settings & help → Display & device** shows how much is used. At the start of a new season: back up, then delete last season's games.
+- The iPad holds about 5 MB, which is roughly 130 full games. Home warns you when it is almost full. **Rosters & data → Settings & help → Display & device** shows how much is used. At the start of a new season: back up, then delete last season's games.
 
 ## Spreadsheet export
 **Rosters & data → Export spreadsheet** makes one .xlsx file (this game, all games vs a team, or every game) with 10 tabs:

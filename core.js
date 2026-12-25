@@ -156,6 +156,15 @@ function putRoster(team, players) {
   saveRosters();
   return r;
 }
+// Hitters are told apart by name, so two players who share one need the number in the name ("John Smith 22").
+function splitSameNames(players) {
+  const seen = new Map();
+  return players.map(p => {
+    const k = norm(p.name), first = seen.get(k);
+    if (!first) { seen.set(k, p); return p; }
+    return p.num && p.num !== first.num ? Object.assign({}, p, { name: `${p.name} ${p.num}` }) : p;
+  });
+}
 // Merge players into a team's roster by name: new names are added; # / position / grade / bats are
 // updated when the incoming row has them. Returns counts.
 function mergeRoster(team, incoming) {
@@ -216,13 +225,14 @@ function validGame(g) {
 // Stricter check for games coming from a backup file: anything the screens can't show is turned away.
 function safeToRestore(g) {
   const obj = x => !!x && typeof x === 'object' && !Array.isArray(x), str = x => typeof x === 'string';
-  return validGame(g) && str(g.date) && str(g.opponent) &&
+  const id = x => str(x) && /^[\w-]+$/.test(x);   // ids go into the page as they are
+  return validGame(g) && id(g.id) && g.order.every(id) && str(g.date) && str(g.opponent) &&
     ['inning', 'outs', 'curSlot'].every(k => Number.isInteger(g[k]) && g[k] >= 0) &&
     g.order.every(id => obj(g.hitters[id])) && Object.values(g.hitters).every(h => obj(h) && str(h.name)) &&
-    g.pitchers.every(p => obj(p) && str(p.id) && str(p.name)) &&
-    g.atBats.every(a => str(a.id) && a.pitches.every(p => obj(p) && str(p.code) && PR_LABEL[p.r]) &&
+    g.pitchers.every(p => obj(p) && id(p.id) && str(p.name)) &&
+    g.atBats.every(a => id(a.id) && a.pitches.every(p => obj(p) && str(p.code) && Object.hasOwn(PR_LABEL, p.r)) &&
       (a.end == null || (obj(a.end) && str(a.end.type) && (!a.end.spray || (Number.isFinite(a.end.spray.x) && Number.isFinite(a.end.spray.y)))))) &&
-    (g.scout == null || (obj(g.scout) && str(g.scout.team) && str(g.scout.other) && (g.scout.side === 'away' || g.scout.side === 'home')));
+    (g.scout == null || (obj(g.scout) && str(g.scout.team) && id(g.scout.other) && (g.scout.side === 'away' || g.scout.side === 'home')));
 }
 function loadGame(id) {
   if (!id) return null;

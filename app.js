@@ -1270,6 +1270,8 @@ function saveRosterEdits() {
   const team = R.team.trim();
   if (!team) { toast('Enter the team name'); return; }
   const players = R.rows.filter(p => p.name).map(p => ({ id: p.id || uid('r'), num: p.num, name: p.name, pos: p.pos, grade: p.grade || '', bats: p.bats || '' }));
+  const twin = players.find((p, i) => players.some((x, j) => j < i && norm(x.name) === norm(p.name)));
+  if (twin) { toast(`Two players are named ${twin.name}. Add the number to one name, like “${twin.name} ${twin.num || '22'}”.`); return; }
   // renamed players: update the open lineup builder too
   const before = getRoster(R.orig || team);
   if (before && ui.setup) for (const p of players) {
@@ -1478,10 +1480,12 @@ const actions = {
     readSetup();
     const st = ui.setup;
     const num = ($('#apNum').value || '').replace(/[^0-9]/g, '').slice(0, 3);
-    const name = titleCaseIfCaps(($('#apName').value || '').trim().replace(/\s+/g, ' '));
+    let name = titleCaseIfCaps(($('#apName').value || '').trim().replace(/\s+/g, ' '));
     if (!st.opponent.trim()) { toast('Enter the opponent first'); return; }
     if (!name) { toast('Type the player’s name'); $('#apName').focus(); return; }
     st.opponent = teamSpelling(st.opponent);
+    const same = teamPlayers(st.opponent).find(p => norm(p.name) === norm(name));
+    if (same && num && same.num && same.num !== num && confirm(`${same.name} is already #${same.num}. Is #${num} a different player?\n\nOK adds “${name} ${num}” as a new player. Cancel keeps one player and changes the number to #${num}.`)) name = `${name} ${num}`;
     mergeRoster(st.opponent, [{ name, num }]);
     st.focus = '#apNum';
     placePlayer({ name, num, bats: '' }, st.sel);
@@ -1516,7 +1520,7 @@ const actions = {
     const R = ui.rost;
     const team = R.team.trim();
     if (!team) { toast('Enter the team name'); return; }
-    const res = mergeRoster(teamSpelling(team), R.preview || []);
+    const res = mergeRoster(teamSpelling(team), splitSameNames(R.preview || []));
     toast(`Roster saved for ${teamSpelling(team)}: ${res.added} added${res.updated ? `, ${res.updated} updated` : ''}`);
     if (R.fromEdit) { const back = R.back; openRoster(team, 'edit', back); return; }
     if (!R.back) { openRoster(team, 'edit', false); return; }
@@ -1913,7 +1917,7 @@ async function checkForUpdate(manual) {
     }
     if (updateAvailable !== before) {   // redraw only for news, and never over a box being typed in
       const el = document.activeElement;
-      if (!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) render();
+      if (!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && !place) render();
     }
   } catch (e) {
     if (manual) toast('No internet here — check for updates when you have a connection');
