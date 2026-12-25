@@ -740,6 +740,8 @@ function restoreFromFile(file) {
       saveTeamInfo();
     }
     if (!game && index.length) setGame(loadGame(latestGameId()));
+    const half = scoutOther(game);   // a scouted game that was charted further: go to the half being charted
+    if (updated && half && (half.updatedAt || 0) > (game.updatedAt || 0)) setGame(half);
     if (noRoom) alert(`${noRoom} game${noRoom > 1 ? 's were' : ' was'} NOT restored: this iPad's storage is full. Keep the backup file. Delete old games in Rosters & data, then restore again.`);
     toast(`Restore ${noRoom ? 'not finished' : 'done'}: ${added} added, ${updated} updated${rosterN ? `, ${rosterN} roster${rosterN > 1 ? 's' : ''}` : ''}${skipped ? `, ${skipped} damaged game${skipped > 1 ? 's' : ''} skipped` : ''}`);
     render();
@@ -822,7 +824,7 @@ function openSetup(mode) {
   if (mode === 'edit' && game) {
     ui.setup = {
       mode, opponent: game.opponent, date: game.date, pitcher: '', sel: null, posFor: null, filter: '',
-      rows: game.order.map(id => { const h = hitter(game, id); return { hid: id, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', pos: h.pos || '', bats: h.bats || 'R' }; })
+      rows: game.order.map(id => { const h = hitter(game, id); return { hid: id, was: id, name: isPlaceholder(h.name) ? '' : h.name, num: h.num || '', pos: h.pos || '', bats: h.bats || 'R' }; })
     };
   } else if (mode === 'scout') {
     // Scout a game: two lineups. The side being edited lives in the usual fields; the other waits in st.other.
@@ -923,7 +925,7 @@ function renderSetup() {
   st.rows.forEach((r, i) => { if (r.name) slotOf.set(norm(r.name), i); });
   const usedPos = new Set(st.rows.map(r => r.pos).filter(Boolean));
   const slots = st.rows.map((r, i) => {
-    const sub = st.mode === 'edit' && r.oldHid && r.name;
+    const sub = st.mode === 'edit' && r.name && r.was && r.was !== r.hid && !isPlaceholder(hitter(game, r.was).name);
     const grid = st.posFor === i ? `<div class="posGrid">${PICK_POS.map(p => `<button class="btn sm ${r.pos === p ? 'on' : ''} ${usedPos.has(p) && r.pos !== p && FIELD_POS.includes(p) ? 'used' : ''}" data-a="setPos" data-i="${i}" data-v="${p}">${p}</button>`).join('')}<button class="btn sm ghost" data-a="setPos" data-i="${i}" data-v="">None</button><button class="btn sm primary" data-a="posDone">Done</button></div>` : '';
     return `<div class="bslot ${i === st.sel ? 'sel' : ''} ${r.name ? '' : 'empty'}" data-slot="${i}">
         <span class="grip" data-drag="slot" data-i="${i}" aria-label="Drag to move">≡</span>
@@ -1026,8 +1028,7 @@ function placePlayer(p, i) {
       const back = game && Object.values(game.hitters).find(x => norm(x.name) === norm(p.name) && !rows.some(r => r.hid === x.id));
       if (back) row.hid = back.id;                                    // re-entry keeps his record
       else if (old.hid && !old.name) row.hid = old.hid;               // naming a "Hitter 3" placeholder
-      if (old.hid && old.name && old.hid !== row.hid) row.oldHid = old.hid;   // substitution
-      else if (old.oldHid && old.oldHid !== row.hid) row.oldHid = old.oldHid;
+      row.was = old.was;   // who had this spot when the window opened: his count goes to whoever ends up here
     }
     rows[i] = row;
   }
@@ -1095,21 +1096,23 @@ function saveSetup() {
       if (r.hid && g.hitters[r.hid]) {
         Object.assign(g.hitters[r.hid], { name, num: (r.num || '').trim(), bats: r.bats, pos: (r.pos || '').trim().toUpperCase() });
         order.push(r.hid);
-        // A player put back in mid at-bat takes over the count, same as a new substitute.
-        const open = r.oldHid && r.oldHid !== r.hid && !openAB(g, r.hid) ? openAB(g, r.oldHid) : null;
-        if (open) { open.batterId = r.hid; open.subFor = r.oldHid; }
       } else {
         const id = uid('h');
         g.hitters[id] = { id, name, num: (r.num || '').trim(), bats: r.bats, pos: (r.pos || '').trim().toUpperCase() };
         order.push(id);
-        // Pinch hitter mid at-bat: the substitute inherits the count (the pitches stay on the record).
-        const open = r.oldHid ? openAB(g, r.oldHid) : null;
-        if (open) { open.batterId = id; open.subFor = r.oldHid; }
       }
+    });
+    // A hitter who left the lineup mid at-bat: whoever has his spot takes over the count (the pitches stay on the record).
+    st.rows.forEach((r, i) => {
+      if (!r.was || order.includes(r.was) || openAB(g, order[i])) return;
+      const open = openAB(g, r.was);
+      if (open) { open.batterId = order[i]; open.subFor = r.was; }
     });
     const cur = curBid(g);
     g.order = order;
-    const ci = order.indexOf(cur);
+    // still his turn: the same hitter, or whoever took his spot, wherever that spot was moved to
+    let ci = order.indexOf(cur);
+    if (ci < 0) ci = st.rows.findIndex(r => r.was === cur);
     g.curSlot = ci >= 0 ? ci : Math.min(g.curSlot, order.length - 1);
   });
   closeModal();
@@ -1475,7 +1478,7 @@ const actions = {
     readSetup(); const st = ui.setup, i = Number(d.i), old = st.rows[i];
     const row = EMPTY_ROW();
     row.pos = old.pos;
-    if (st.mode === 'edit') { if (old.hid && old.name) row.oldHid = old.hid; else if (old.hid) row.hid = old.hid; else if (old.oldHid) row.oldHid = old.oldHid; }
+    if (st.mode === 'edit') { row.was = old.was; if (old.hid && !old.name) row.hid = old.hid; }
     st.rows[i] = row; st.sel = i; st.posFor = null; renderSetup();
   },
   pickTeam(d) { readSetup(); ui.setup.opponent = d.v; ui.setup.sel = nextEmpty(ui.setup.rows, 0); renderSetup(); },
@@ -1935,6 +1938,7 @@ async function checkForUpdate(manual) {
 }
 async function updateApp() {
   if (ui.flow) { toast('Finish or cancel the ball in play first'); return; }
+  if (unsaved.size) { alert('Not updated: some of your data is not saved on this iPad yet, and updating would lose it.\n\nGo to Home → Back up now, then delete old games in Rosters & data until the NOT SAVED warning goes away.'); return; }
   if (!navigator.onLine) { toast('Update needs internet — your games are safe, try again with a connection'); return; }
   if (!confirm('Update the app now? It reloads in a few seconds. Your games, notes and settings stay on this iPad.')) return;
   banner('Updating… keep the app open. This can take a minute.');

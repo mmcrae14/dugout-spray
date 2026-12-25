@@ -236,11 +236,12 @@ function validGame(g) {
 function safeToRestore(g) {
   const obj = x => !!x && typeof x === 'object' && !Array.isArray(x), str = x => typeof x === 'string';
   const id = x => str(x) && /^[\w-]+$/.test(x);   // ids go into the page as they are
-  return validGame(g) && id(g.id) && g.order.every(id) && str(g.date) && str(g.opponent) &&
+  const num = x => x == null || Number.isFinite(x);
+  return validGame(g) && num(g.updatedAt) && num(g.createdAt) && id(g.id) && g.order.every(id) && str(g.date) && str(g.opponent) &&
     ['inning', 'outs', 'curSlot'].every(k => Number.isInteger(g[k]) && g[k] >= 0) &&
     g.order.every(id => obj(g.hitters[id])) && Object.values(g.hitters).every(h => obj(h) && str(h.name)) &&
     g.pitchers.every(p => obj(p) && id(p.id) && str(p.name)) &&
-    g.atBats.every(a => id(a.id) && (a.inning == null || Number.isFinite(a.inning)) && a.pitches.every(p => obj(p) && str(p.code) && Object.prototype.hasOwnProperty.call(PR_LABEL, p.r)) &&
+    g.atBats.every(a => id(a.id) && (a.inning == null || Number.isFinite(a.inning)) && a.pitches.every(p => obj(p) && str(p.code) && num(p.b) && num(p.s) && Object.prototype.hasOwnProperty.call(PR_LABEL, p.r)) &&
       (a.end == null || (obj(a.end) && str(a.end.type) && (!a.end.spray || (Number.isFinite(a.end.spray.x) && Number.isFinite(a.end.spray.y)))))) &&
     (g.scout == null || (obj(g.scout) && str(g.scout.team) && id(g.scout.other) && (g.scout.side === 'away' || g.scout.side === 'home')));
 }
@@ -689,7 +690,8 @@ function parseRosterClip(text) {
   }));
   return { team: typeof d.team === 'string' ? d.team.trim().slice(0, 40) : '', players: dedupeRoster(players) };
 }
+// Drops a row only when the same name and number is listed twice; two players who share a name are sorted out in splitSameNames.
 function dedupeRoster(list) {
   const seen = new Set();
-  return list.filter(p => { const k = norm(p.name); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 80);
+  return list.filter(p => { if (!p.num) return true; const k = norm(p.name) + '|' + p.num; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 80);
 }
