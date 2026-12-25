@@ -704,7 +704,7 @@ function restoreFromFile(file) {
       if (!safeToRestore(g)) { skipped++; continue; }
       const mine = loadGame(g.id);
       if (!mine) { if (saveRaw(g)) added++; else noRoom++; }
-      else if ((g.updatedAt || 0) > (mine.updatedAt || 0)) { if (!saveRaw(g)) { noRoom++; continue; } updated++; undoStack = []; if (game && game.id === g.id) setGame(g); }
+      else if ((g.updatedAt || 0) > (mine.updatedAt || 0)) { if (!saveRaw(g)) { noRoom++; continue; } updated++; if (game && (game.id === g.id || (game.scout && game.scout.other === g.id))) undoStack = []; if (game && game.id === g.id) setGame(g); }
     }
     if (data.notes && typeof data.notes === 'object') {
       const bt = (data.notesT && typeof data.notesT === 'object') ? data.notesT : {};
@@ -1070,6 +1070,9 @@ function saveSetup() {
   if (!st.opponent.trim()) { toast('Enter the opponent'); return; }
   st.opponent = teamSpelling(st.opponent);
   if (st.mode === 'edit' && game.scout && norm(st.opponent) === norm(game.scout.team)) { toast('Pick two different teams'); return; }
+  const upNow = st.mode === 'edit' ? curBid(game) : null;
+  const spotCut = !!upNow && !st.rows.some(r => r.hid === upNow || r.was === upNow);   // the spot that is up was taken off the end
+  if (spotCut && ui.flow) { toast('Finish or cancel the ball in play before removing this spot'); return; }
   // Everyone in the lineup goes on the team's roster (numbers and bats kept up to date).
   const named = st.rows.filter(r => r.name.trim()).map(r => ({ name: r.name.trim(), num: (r.num || '').trim(), bats: r.bats }));
   if (named.length) mergeRoster(st.opponent, named);
@@ -1104,20 +1107,23 @@ function saveSetup() {
     });
     // A hitter who left the lineup mid at-bat: whoever has his spot takes over the count (the pitches stay on the record).
     st.rows.forEach((r, i) => {
-      if (!r.was || order.includes(r.was) || openAB(g, order[i])) return;
-      const open = openAB(g, r.was);
+      if (!r.was || order.includes(r.was)) return;
+      const open = openAB(g, r.was), own = openAB(g, order[i]);
+      if (own && (!open || r.was !== curBid(g))) return;
+      if (own) Object.assign(own, { end: { type: 'NR' }, endT: Date.now() });   // an old unfinished count of his can't stand in for the live one
       if (open) { open.batterId = order[i]; open.subFor = r.was; }
     });
-    const cur = curBid(g);
+    const cur = curBid(g), cutAB = spotCut ? openAB(g, cur) : null;
+    if (cutAB) Object.assign(cutAB, { end: { type: 'NR' }, endT: Date.now() });
     g.order = order;
     // still his turn: the same hitter, or whoever took his spot, wherever that spot was moved to
     let ci = order.indexOf(cur);
     if (ci < 0) ci = st.rows.findIndex(r => r.was === cur);
-    g.curSlot = ci >= 0 ? ci : Math.min(g.curSlot, order.length - 1);
+    g.curSlot = ci >= 0 ? ci : g.curSlot < order.length ? g.curSlot : 0;   // the last spot is gone: back to the top of the order
   });
   closeModal();
   render();
-  toast('Lineup saved');
+  toast(spotCut ? `Lineup saved. That spot was removed. Up: ${hitter(game, curBid(game)).name}` : 'Lineup saved');
 }
 
 // Scout a game: two linked games, one per batting team. Away bats first.
@@ -1449,13 +1455,14 @@ const actions = {
   },
   newGame() { openSetup('new'); },
   editGame() { if (game) openSetup('edit'); },
-  slotPlus() { readSetup(); const st = ui.setup; if (st.rows.length < 12) { st.rows.push(EMPTY_ROW()); st.sel = st.rows.length - 1; } renderSetup(); },
+  slotPlus() { readSetup(); const st = ui.setup; if (st.rows.length < 12) { st.rows.push(Object.assign(EMPTY_ROW(), { was: (st.cut || []).pop() })); st.sel = st.rows.length - 1; } renderSetup(); },
   slotMinus() {
     readSetup(); const st = ui.setup;
     if (st.rows.length <= 1) return;
     const last = st.rows[st.rows.length - 1];
     if (last.name && !confirm(`Take ${last.name} out of the last spot?`)) return;
-    st.rows.pop(); if (st.sel >= st.rows.length) st.sel = null; renderSetup();
+    (st.cut = st.cut || []).push(st.rows.pop().was);   // put back with + : the spot keeps its count
+    if (st.sel >= st.rows.length) st.sel = null; renderSetup();
   },
   selSlot(d) { readSetup(); const st = ui.setup, i = Number(d.i); st.sel = st.sel === i ? null : i; st.posFor = null; renderSetup(); },
   pickPlayer(d) { const st = ui.setup; if (!st || !st.list) return; placePlayer(st.list[Number(d.k)], st.sel); },
@@ -1530,6 +1537,7 @@ const actions = {
     const names = splitSameNames(R.preview || [], teamSpelling(team));
     const res = mergeRoster(teamSpelling(team), names.players);
     if (names.split.length) alert(`Some players share a name, so the number was added to keep their stats apart: ${names.split.join(', ')}.`);
+    if (names.renumbered.length) alert(`Number changed: ${names.renumbered.join(', ')}.\n\nIf that is a different player with the same name, tap Edit roster, fix the number, and add the new player with his number in the name.`);
     if (names.unclear.length) alert(`Listed twice without different numbers, so kept as one player: ${names.unclear.join(', ')}.\n\nIf they are two players, tap Edit roster and add the second one with his number in the name.`);
     toast(`Roster saved for ${teamSpelling(team)}: ${res.added} added${res.updated ? `, ${res.updated} updated` : ''}`);
     if (R.fromEdit) { const back = R.back; openRoster(team, 'edit', back); return; }
@@ -1682,6 +1690,7 @@ document.addEventListener('click', e => {
   if (!fn || el.dataset.a === 'noop') return;
   e.preventDefault();
   if (isDoubleTap(e)) return;
+  savedTap = null;   // a different button was tapped, so the next tap here is a new one
   lastTap = e.detail > 0 ? el.getBoundingClientRect() : null;
   try { fn(el.dataset, el, e); } catch (err) { console.error(err); toast('Something went wrong: ' + err.message); }
 });
@@ -1965,6 +1974,7 @@ async function updateApp() {
     }
   } catch (e) { console.error(e); failed(); return; }
   saveWarning();
+  if (unsaved.size) { alert('The update is ready, but some of your data is not saved on this iPad yet. Keep the app open.\n\nGo to Home → Back up now, then delete old games in Rosters & data until the NOT SAVED warning goes away.'); return; }
   if (ui.flow || !$('#modal').hidden) { toast('Update ready. It will load the next time you open the app.'); return; }   // don't interrupt charting
   location.replace(location.pathname + '?updated=' + Date.now());
 }

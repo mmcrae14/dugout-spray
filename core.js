@@ -160,20 +160,24 @@ function putRoster(team, players) {
 // The player already on the roster under the plain name keeps it, whatever order the new list is in.
 // "unclear" lists names that appear twice without different numbers: those stay one player and the coach is told.
 function splitSameNames(players, team) {
-  const cur = (getRoster(team) || { players: [] }).players, unclear = [], split = [];
+  const cur = (getRoster(team) || { players: [] }).players, unclear = [], split = [], renumbered = [];
   const known = n => cur.find(x => norm(x.name) === norm(n));
   const out = players.map(p => {
     const group = players.filter(x => norm(x.name) === norm(p.name)), full = `${p.name} ${p.num}`;
     if (p.num && known(full)) return Object.assign({}, p, { name: full });
-    if (group.length < 2) return p;
     const plain = known(p.name);
+    if (group.length < 2) {
+      if (plain && plain.num && p.num && plain.num !== p.num) renumbered.push(`${p.name} #${plain.num} → #${p.num}`);
+      return p;
+    }
+    if (p.num && plain && plain.num && !group.some(x => x.num === plain.num)) { split.push(full); return Object.assign({}, p, { name: full }); }
     const keeper = (plain && plain.num && group.find(x => x.num === plain.num)) || group[0];
     if (p === keeper) return p;
     if (!p.num || !keeper.num || p.num === keeper.num) { if (!unclear.includes(p.name)) unclear.push(p.name); return p; }
     split.push(full);
     return Object.assign({}, p, { name: full });
   });
-  return { players: out, unclear, split };
+  return { players: out, unclear, split, renumbered };
 }
 // Merge players into a team's roster by name: new names are added; # / position / grade / bats are
 // updated when the incoming row has them. Returns counts.
