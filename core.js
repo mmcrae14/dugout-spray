@@ -2,7 +2,7 @@
    Loaded first; the other scripts share these top-level names. */
 'use strict';
 
-const VERSION = '2.10.0';
+const VERSION = '2.11.0';
 const K = {
   settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes', draft: 'ds2.draft',
   game: id => 'ds2.game.' + id

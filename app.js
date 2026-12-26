@@ -199,7 +199,7 @@ function render() {
   else if (ui.tab === 'chart') html = renderChart();
   else if (ui.tab === 'scout' || ui.tab === 'pitchers') html = renderTeams(ui.tab);
   else if (ui.tab === 'card') html = `<div class="dcWrap" data-keep="dcard">${dugoutCardHTML(ui.cardOpp)}</div>`;
-  else if (ui.tab === 'preport') html = `<div class="prWrap" data-keep="prep">${pitcherReportHTML(ui.prep.name, ui.prep.gameId)}</div>`;
+  else if (ui.tab === 'preport') html = `<div class="prWrap" data-keep="prep">${pitcherReportHTML(ui.prep.name, ui.prep.gameId, ui.prep.hand)}</div>`;
   else html = renderGames();
   main.innerHTML = html;
   markWideTables();
@@ -811,7 +811,7 @@ async function savePReport() {
   const title = `${ui.prep.name} pitcher report ${g ? g.date + ' vs ' + g.opponent : ''}`.trim();
   const html = `<!doctype html><html lang="en" data-theme="sun"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} — Dugout Spray</title><style>${css}\nhtml,body{overflow:auto!important;height:auto!important;background:#fff}</style></head>
-<body><div class="prWrap">${[...pages].map(p => p.outerHTML).join('')}</div></body></html>`;
+<body><div class="prWrap">${[...pages].map(p => { const c = p.cloneNode(true); c.querySelectorAll('.noprint').forEach(x => x.remove()); return c.outerHTML; }).join('')}</div></body></html>`;
   const res = await shareFile(new Blob([html], { type: 'text/html' }), `pitcher-report-${slugify(`${ui.prep.name} ${g ? g.date + ' vs ' + g.opponent : ''}`) || 'pitcher'}.html`, 'text/html');
   if (res !== 'cancelled') toast('Pitcher report file created');
 }
@@ -1805,6 +1805,7 @@ const actions = {
     ui.prep = { pk: d.k, name: d.t, gameId: (picked || gs[0]).id };
     ui.tab = 'preport'; render(); const w = document.querySelector('.prWrap'); if (w) w.scrollTop = 0;
   },
+  prHand(d) { ui.prep.hand = d.v; render(); },
   prBack() { ui.tab = 'pitchers'; ui.teams.psel = { t: 'pitcher', k: ui.prep.pk }; render(); },
   openHitter(d) { ui.tab = 'scout'; ui.teams.osel = { t: 'hitter', k: d.k, opp: d.opp }; ui.teams.hscope = 'all'; render(); const m = document.querySelector('.tmain'); if (m) m.scrollTop = 0; },
   teamHand(d) { ui.teams.hand = d.v; render(); },

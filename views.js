@@ -637,8 +637,8 @@ function dugoutCardHTML(oppName) {
 }
 
 /* ---------------- Pitcher report: one pitcher, one game, data only ----------------
-   Page 1: counting + rate lines, each pitch, pitch by count. Page 2: after 3 pitches, batter results,
-   balls in play, inning by inning. Page 3: every batter. "Season" = every game charted for him. */
+   Page 1: counting + rate lines, each pitch, pitch by count. Page 2: pitch calls by count. Page 3: after 3 pitches, batter results,
+   balls in play, inning by inning. Page 4: every batter. "Season" = every game charted for him. */
 const PR_CGROUPS = [
   { label: 'First pitch', sub: '0-0', test: (b, s) => b === 0 && s === 0 },
   { label: 'Ahead', sub: '0-1, 0-2, 1-2', test: (b, s) => s > b },
@@ -671,7 +671,36 @@ function pitcherReportData(games, pk) {
     after3: (b, s) => ABs.filter(a => a.pitches.length >= 4 && a.pitches[3].b === b && a.pitches[3].s === s)
   };
 }
-function pitcherReportHTML(pname, gameId) {
+// Pitch calls by count: how each pitch did in each part of the count, this game beside the season.
+const PC_FEW = 10;   // a number based on fewer than this many is too little to judge: shown in gray italics
+function pitchCallsHTML(game, season, hand) {
+  const mine = l => hand === 'all' ? l : l.filter(x => x.bats === hand);
+  const G = mine(game), Z = mine(season);
+  const pc = (n, d) => d ? Math.round(100 * n / d) + '%' : '—';
+  const avg = (n, d) => d ? (n / d).toFixed(3).replace(/^0/, '') : '—';
+  // at-bats and hits belong to the pitch that ended them
+  const sum = l => {
+    const end = l.filter(x => x.last && isOfficialAB(x.ab)), hits = end.filter(x => isHit(x.ab));
+    const st = l.filter(x => isStrike(x.p.r)).length;
+    return { n: l.length, st, good: st - hits.length, sw: l.filter(x => SWING.has(x.p.r)).length, miss: l.filter(x => x.p.r === 'SS').length, ab: end.length, h: hits.length,
+      tb: hits.reduce((t, x) => t + ({ '1B': 1, '2B': 2, '3B': 3, HR: 4 })[x.ab.end.result], 0) };
+  };
+  const few = n => n && n < PC_FEW ? ' prFew' : '';   // by what the number is based on: pitches, swings or at-bats
+  const row = (label, g, z, gN, zN, cls) => `<tr class="${cls || ''}"><td>${label}</td><td>${g.n || '—'}</td><td>${g.n ? pc(g.n, gN) : '—'}</td><td class="${few(g.n)}">${pc(g.st, g.n)}</td><td class="${few(g.n)}">${pc(g.good, g.n)}</td><td>${g.ab ? `${g.h}-${g.ab}` : '—'}</td>
+      <td class="prSea prDiv">${z.n}</td><td class="prSea">${pc(z.n, zN)}</td><td class="prSea${few(z.n)}">${pc(z.st, z.n)}</td><td class="prSea${few(z.n)}">${pc(z.good, z.n)}</td><td class="prSea${few(z.sw)}">${pc(z.miss, z.sw)}</td><td class="prSea${few(z.ab)}">${avg(z.h, z.ab)}</td><td class="prSea${few(z.ab)}">${avg(z.tb, z.ab)}</td></tr>`;
+  const body = PR_CGROUPS.map(gp => {
+    const inG = G.filter(x => gp.test(x.p.b, x.p.s)), inZ = Z.filter(x => gp.test(x.p.b, x.p.s));
+    return `<tr class="prGrp"><td colspan="13">${gp.label} <span>${gp.sub}</span></td></tr>` + (inZ.length
+      ? codeOrder(inZ).map(c => row(esc(c), sum(inG.filter(x => x.p.code === c)), sum(inZ.filter(x => x.p.code === c)), inG.length, inZ.length)).join('')
+      : '<tr><td colspan="13" class="prNone">No pitches</td></tr>');
+  }).join('');
+  return `<table class="prT prCalls"><thead><tr class="prTop"><th></th><th colspan="5">This game</th><th colspan="7" class="prSea prDiv">Season</th></tr>
+    <tr><th>Pitch</th><th>Thrown</th><th>Usage</th><th>Strike %</th><th>Good %</th><th>H-AB</th><th class="prSea prDiv">Thrown</th><th class="prSea">Usage</th><th class="prSea">Strike %</th><th class="prSea">Good %</th><th class="prSea">Whiff %</th><th class="prSea">AVG</th><th class="prSea">SLG</th></tr></thead>
+    <tbody>${body}${Z.length ? row('All counts', sum(G), sum(Z), G.length, Z.length, 'prTot') : ''}</tbody></table>`;
+}
+const PC_HANDS = [['all', 'All hitters'], ['R', 'vs RHH'], ['L', 'vs LHH'], ['S', 'vs Switch']];
+function pitcherReportHTML(pname, gameId, hand) {
+  hand = hand || 'all';
   const pk = norm(pname);
   const g = loadGame(gameId);
   if (!g) return '<div class="empty">Game not found.</div>';
@@ -745,7 +774,7 @@ function pitcherReportHTML(pname, gameId) {
     return `<tr><td>${i + 1}</td><td>${inningLabel(a.inning)}</td><td class="prL">${h.num ? '#' + esc(h.num) + ' ' : ''}${esc(h.name)} <span class="prCs">${esc(h.bats || 'R')}</span></td><td>${mine.length}</td><td class="prL prSeq">${mine.map(p => `<span class="prPP">${esc(p.code)}<i>${PR_SHORT[p.r]}</i></span>`).join('')}</td><td class="prL">${esc(endLabel(a))}</td></tr>`;
   }).join('');
 
-  const head = pg => `<div class="prHead"><div><h1>${esc(pname)}</h1><div class="prSub">vs ${esc(g.opponent)} · ${esc(fmtDate(g.date))}</div></div><div class="prRight">Pitcher report · page ${pg} of 3<br>Dugout Spray</div></div>`;
+  const head = pg => `<div class="prHead"><div><h1>${esc(pname)}</h1><div class="prSub">vs ${esc(g.opponent)} · ${esc(fmtDate(g.date))}</div></div><div class="prRight">Pitcher report · page ${pg} of 4<br>Dugout Spray</div></div>`;
   const foot = txt => `<div class="prFoot"><span>${txt}</span><span class="prRight">Printed ${esc(fmtDate(todayISO()))}</span></div>`;
   return `<div class="prPage">${head(1)}
       <div class="prLine">${line1}</div>
@@ -755,12 +784,18 @@ function pitcherReportHTML(pname, gameId) {
       ${foot(`Strike = called, swinging, foul or in play; balls include HBP. CSW = called strikes + swing &amp; miss ÷ pitches. Whiff = swing &amp; miss ÷ swings. K% / BB% ÷ batters. WHIP = (BB + H) ÷ innings. Opp AVG / SLG ÷ at-bats; OBP = (H + BB + HBP) ÷ (AB + BB + HBP); sacrifices aren't charted, so they count as at-bats. Innings = outs on his batters + runner outs logged while he pitched. Season = ${seasonGames.length} game${seasonGames.length === 1 ? '' : 's'} charted for him.`)}
     </div>
     <div class="prPage">${head(2)}
+      <div class="prCallHead"><div class="prH2">Pitch calls by count · ${PC_HANDS.find(h => h[0] === hand)[1]}</div>
+        <div class="prHand noprint">${PC_HANDS.map(([k, l]) => `<button class="${k === hand ? 'on' : ''}" data-a="prHand" data-v="${k}">${l}</button>`).join('')}</div></div>
+      <div>${pitchCallsHTML(R.precs, Z.precs, hand)}</div>
+      ${foot(`Good % = strikes that weren't hits ÷ pitches. Gray italics = based on fewer than ${PC_FEW} (pitches, swings or at-bats). H-AB, AVG, SLG = at-bats that ended on that pitch. Season = ${seasonGames.length} game${seasonGames.length === 1 ? '' : 's'}, this one included.`)}
+    </div>
+    <div class="prPage">${head(3)}
       <div><div class="prH2">After 3 pitches</div>${a3}</div>
       <div><div class="prH2">Batter results</div>${resTable}</div>
       <div class="prTwo"><div><div class="prH2">Balls in play</div>${bipTable}</div><div><div class="prH2">Inning by inning</div>${innTable}</div></div>
       ${foot(`Out includes strikeouts (K is shown separately as well) and fielder's choices. Out + Hits + BB/HBP + Error/CI = Batters. After 0-1 / 1-0 = first pitch a strike / a ball, not put in play. BABIP = hits on balls in play (not HR) ÷ balls in play. 1-2-3 inning = three batters, three outs, nobody reached. Hits and K count on the pitch that ended the at-bat; a batter belongs to the pitcher who threw his last pitch.`)}
     </div>
-    <div class="prPage">${head(3)}
+    <div class="prPage">${head(4)}
       <div><div class="prH2">Every batter</div>
       <table class="prT prLog"><thead><tr><th>#</th><th>Inn</th><th class="prL">Batter</th><th>Pitches</th><th class="prL">Sequence</th><th class="prL">Result</th></tr></thead><tbody>${logRows || '<tr><td colspan="6" class="prL">No batters.</td></tr>'}</tbody></table>
       <div class="prNote">B ball · CS called strike · SS swing &amp; miss · F foul · IP in play · HBP hit by pitch</div></div>
