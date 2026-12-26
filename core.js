@@ -2,9 +2,9 @@
    Loaded first; the other scripts share these top-level names. */
 'use strict';
 
-const VERSION = '2.9.2';
+const VERSION = '2.10.0';
 const K = {
-  settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes',
+  settings: 'ds2.settings', index: 'ds2.index', current: 'ds2.current', notes: 'ds2.notes', draft: 'ds2.draft',
   game: id => 'ds2.game.' + id
 };
 const GAME_PREFIX = 'ds2.game.';
@@ -106,9 +106,18 @@ function saveWarning() {
 function lsGet(k, fb) {
   try { const v = localStorage.getItem(k); return v == null ? fb : JSON.parse(v); } catch (e) { return fb; }
 }
+// Real data comes before the kept copy of an unfinished lineup: if there's no room, the copy goes and the save is tried again.
+function store(k, text) {
+  try { localStorage.setItem(k, text); }
+  catch (e) {
+    if (localStorage.getItem(K.draft) == null) throw e;
+    localStorage.removeItem(K.draft);
+    localStorage.setItem(k, text);
+  }
+}
 function lsSet(k, v) {
   try {
-    localStorage.setItem(k, JSON.stringify(v));
+    store(k, JSON.stringify(v));
     if (unsaved.delete(k)) saveWarning();
     return true;
   } catch (e) {
@@ -179,6 +188,25 @@ function splitSameNames(players, team) {
   });
   return { players: out, unclear, split, renumbered };
 }
+// Today's unfinished games follow the roster: put its numbers on the players already in them. Finished and older games
+// keep the numbers worn then. The game's own time stays as it is, so a scouted game still opens on the half being charted.
+// list: check these games instead, without saving them (used for the copies Undo keeps)
+function rosterToToday(teams, list) {
+  const keys = [].concat(teams).map(norm).filter(Boolean);
+  let changed = 0;
+  for (const g of list || allGames()) {
+    if (g.date !== todayISO() || g.endedAt || !keys.includes(norm(g.opponent))) continue;
+    const r = rosters[norm(g.opponent)] || keys.map(k => rosters[k]).find(Boolean);   // its own team's, or the new name of a renamed one
+    let ch = 0;
+    for (const h of r ? Object.values(g.hitters) : []) {
+      const p = !isPlaceholder(h.name) && r.players.find(x => norm(x.name) === norm(h.name));
+      if (p && p.num && p.num !== h.num) { h.num = p.num; ch++; }
+    }
+    if (ch && !list) lsSet(K.game(g.id), g);
+    changed += ch;
+  }
+  return changed;
+}
 // Merge players into a team's roster by name: new names are added; # / position / grade / bats are
 // updated when the incoming row has them. Returns counts.
 function mergeRoster(team, incoming) {
@@ -247,6 +275,7 @@ function safeToRestore(g) {
     g.pitchers.every(p => obj(p) && id(p.id) && str(p.name)) &&
     g.atBats.every(a => id(a.id) && (a.inning == null || Number.isFinite(a.inning)) && a.pitches.every(p => obj(p) && str(p.code) && num(p.b) && num(p.s) && Object.prototype.hasOwnProperty.call(PR_LABEL, p.r)) &&
       (a.end == null || (obj(a.end) && str(a.end.type) && (!a.end.spray || (Number.isFinite(a.end.spray.x) && Number.isFinite(a.end.spray.y)))))) &&
+    (g.runnerOuts == null || (Array.isArray(g.runnerOuts) && g.runnerOuts.every(o => obj(o) && id(o.pid) && Number.isFinite(o.inning)))) &&
     (g.scout == null || (obj(g.scout) && str(g.scout.team) && id(g.scout.other) && (g.scout.side === 'away' || g.scout.side === 'home')));
 }
 function loadGame(id) {
@@ -289,7 +318,7 @@ function saveGame(g) {
 }
 function saveRaw(g) {
   // keeps the game's own updatedAt (used by restore). False when the iPad had no room: nothing is changed then.
-  try { localStorage.setItem(K.game(g.id), JSON.stringify(g)); } catch (e) { return false; }
+  try { store(K.game(g.id), JSON.stringify(g)); } catch (e) { return false; }
   if (unsaved.delete(K.game(g.id))) saveWarning();   // an older copy that was refused must not come back over this one
   cache.set(g.id, g);
   const s = summary(g);
@@ -479,10 +508,19 @@ function codeOrder(precs) {
   return codeSort([...used].map(code => ({ code }))).map(x => x.code);
 }
 
-function pitcherSummary(precs) {
+// Outs made on the bases (caught stealing, pickoff…) while this pitcher was in. No pitcher named = all of them.
+function runnerOuts(games, pk) {
+  return games.reduce((n, g) => n + (g.runnerOuts || []).filter(o => !pk || norm(pitcherName(g, o.pid)) === pk).length, 0);
+}
+// Games he pitched in, counting one where his only out was on the bases
+function gamesPitched(precs, games, pk) {
+  return new Set([...precs.map(x => x.g.id), ...games.filter(g => runnerOuts([g], pk)).map(g => g.id)]).size;
+}
+// onBases: outs on the bases to add to his innings
+function pitcherSummary(precs, onBases) {
   const ends = precs.filter(x => x.last && x.ab.end && x.ab.end.type !== 'NR');
   const fp = precs.filter(x => x.i === 0);
-  const outs = ends.reduce((n, x) => n + outsOn(x.ab), 0);
+  const outs = ends.reduce((n, x) => n + outsOn(x.ab), 0) + (onBases || 0);
   return {
     n: precs.length,
     strikes: precs.filter(x => isStrike(x.p.r)).length,

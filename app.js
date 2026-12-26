@@ -26,7 +26,9 @@ function pushUndo(label) {
 function mutate(label, fn) {
   if (!game) return;
   pushUndo(label);
+  const inn = game.inning;
   fn(game);
+  if (game.inning !== inn) runnerOutsOff(game, Infinity);   // however this inning was reached, it starts at 0 outs
   saveGame(game);
   if (ui.halfDone) { ui.halfDone = false; nextHalfAfterOuts(); }
   render();
@@ -45,6 +47,7 @@ function nextHalfAfterOuts() {
   if (!o) return;
   const H = 2 * (g.inning - 2) + (g.scout.side === 'away' ? 0 : 1) + 1;
   o.inning = Math.floor(H / 2) + 1; o.outs = 0;
+  runnerOutsOff(o, Infinity);
   saveGame(o);
   enterHalf(o);
   toast(`${halfLabel(o)} · ${o.opponent} batting · Up: ${hitter(o, curBid(o)).name}`);
@@ -59,9 +62,19 @@ function switchHalf(dir) {
   g.outs = 0;
   saveGame(g);
   o.inning = Math.floor(H / 2) + 1; o.outs = 0;
+  runnerOutsOff(o, Infinity);
   saveGame(o);
   enterHalf(o);
   render();
+}
+// A roster was saved: today's unfinished games take its numbers, and so do the copies Undo goes back to.
+function rosterSaved(teams) {
+  const n = rosterToToday(teams);
+  for (const s of undoStack) for (const k of ['g', 'o']) {
+    const g = s[k] && JSON.parse(s[k]);
+    if (g && rosterToToday(teams, [g])) s[k] = JSON.stringify(g);
+  }
+  return n;
 }
 function undo() {
   const snap = undoStack.pop();
@@ -305,6 +318,7 @@ function renderHome() {
       <div class="name">Dugout Spray</div>
       <div class="date">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))}</div>
     </div>
+    ${draftCardHTML()}
     <div class="hGrid">
       ${homeGameHTML()}
       <div class="hSecs">
@@ -726,7 +740,7 @@ function restoreFromFile(file) {
         const mine = rosters[norm(r.team)];
         if (!mine || (r.updatedAt || 0) > (mine.updatedAt || 0)) { rosters[norm(r.team)] = { team: r.team, updatedAt: r.updatedAt || Date.now(), players }; rosterN++; }
       }
-      if (rosterN) saveRosters();
+      if (rosterN) { saveRosters(); rosterSaved(Object.values(rosters).map(r => r.team)); }
     }
     if (data.settings && typeof data.settings.ourTeam === 'string' && data.settings.ourTeam && !settings.ourTeam) { settings.ourTeam = data.settings.ourTeam; saveSettings(); }
     // Team info: pop times are added together (each time is kept once)
@@ -816,6 +830,62 @@ function closeModal() { const m = $('#modal'); m.hidden = true; m.innerHTML = ''
 /* ---------------- lineup builder (New game / Edit lineup) ----------------
    Left: the batting order. Right: the team's roster. Tap a spot, then tap a player (or drag a player
    onto a spot); tap Pos to pick the position; tap R/L/S to change how he bats. */
+// A lineup being entered for a new game is kept on the iPad after every change, in case the app closes before Start game.
+// It is only a copy: if there's no room for it, nothing else is affected and no warning is shown.
+const DRAFT_SIDE = ['opponent', 'pitcher', 'rows'];
+const namedRows = side => side ? side.rows.filter(r => r.name.trim()).length : 0;
+function saveDraft() {
+  const st = ui.setup;
+  if (!st || st.mode === 'edit') return;
+  const pick = s => Object.fromEntries(DRAFT_SIDE.map(k => [k, s[k]]));
+  const some = s => !!s && !!(s.opponent.trim() || s.pitcher.trim() || namedRows(s));
+  if (!some(st) && !some(st.other)) { clearDraft(); return; }
+  const d = Object.assign({ mode: st.mode, date: st.date, day: st.day, side: st.side }, pick(st), st.other ? { other: pick(st.other) } : {});
+  try { localStorage.setItem(K.draft, JSON.stringify(d)); } catch (e) { clearDraft(); }   // no room: better none than an older one
+}
+function clearDraft() { try { localStorage.removeItem(K.draft); } catch (e) { /* ignore */ } }
+function getDraft() {
+  const d = lsGet(K.draft, null), str = x => typeof x === 'string' ? x : '';
+  const side = s => s && Array.isArray(s.rows) && s.rows.length && s.rows.length <= 12 && s.rows.every(r => r && typeof r === 'object') ? {
+    opponent: str(s.opponent), pitcher: str(s.pitcher), sel: null, posFor: null, filter: '',
+    rows: s.rows.map(r => ({ hid: null, name: str(r.name), num: str(r.num), pos: str(r.pos), bats: ['R', 'L', 'S'].includes(r.bats) ? r.bats : 'R' }))
+  } : null;
+  const a = side(d), b = d && d.mode === 'scout' ? side(d.other) : null;
+  if (!a || !['new', 'scout'].includes(d.mode) || (d.mode === 'scout' && !b)) return null;
+  // the date was left on the day it was typed: a lineup entered the night before is for today
+  const moved = !str(d.date) || d.date === d.day;
+  const st = Object.assign({ mode: d.mode, date: moved ? todayISO() : d.date, day: moved ? todayISO() : str(d.day) }, a);
+  if (b) Object.assign(st, { side: d.side === 'home' ? 'home' : 'away', other: b });
+  return st;
+}
+function draftText(st) {
+  const n = namedRows(st) + namedRows(st.other), of = st.rows.length + (st.other ? st.other.rows.length : 0);
+  const [a, h] = st.side === 'home' ? [st.other, st] : [st, st.other];
+  return { title: st.other ? `${a.opponent.trim() || 'Away team'} @ ${h.opponent.trim() || 'Home team'}` : st.opponent.trim() ? 'vs ' + st.opponent.trim() : 'New game', sub: `${n} of ${of} hitters entered` };
+}
+function draftCardHTML() {
+  const st = getDraft();
+  if (!st) return '';
+  const t = draftText(st);
+  return `<section class="hDraft"><div class="tx"><div class="k">UNFINISHED LINEUP</div><b class="ell">${esc(t.title)}</b><span>${t.sub}</span></div>
+    <button class="btn" data-a="draftDrop">Throw it away</button><button class="btn primary" data-a="draftGo">Continue lineup</button></section>`;
+}
+// New game or Scout a game while another lineup is unfinished: ask first, so it can't be replaced by accident.
+function newSetup(mode) {
+  const st = getDraft();
+  if (!st) { openSetup(mode); return; }
+  const t = draftText(st);
+  holdSpot();   // the second tap of a double tap must not land on a button in this window
+  openModal(`<div class="panel narrow">
+    <div class="ph"><h2>You have an unfinished lineup</h2><button class="btn sm ghost" data-a="closeModal">Close</button></div>
+    <div class="pb list">
+      <div><b>${esc(t.title)}</b><div class="muted small">${t.sub}</div></div>
+      <button class="btn primary" data-a="draftGo">Continue lineup</button>
+      <button class="btn" data-a="draftOver" data-v="${mode}">Throw it away and start over</button>
+    </div>
+  </div>`);
+}
+
 const EMPTY_ROW = () => ({ hid: null, name: '', num: '', pos: '', bats: 'R' });
 const FIELD_POS = ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF'];
 const PICK_POS = [...FIELD_POS, 'DH', 'EH'];
@@ -832,9 +902,9 @@ function openSetup(mode) {
   } else if (mode === 'scout') {
     // Scout a game: two lineups. The side being edited lives in the usual fields; the other waits in st.other.
     const side = () => ({ opponent: '', rows: Array.from({ length: 9 }, EMPTY_ROW), sel: 0, posFor: null, filter: '', pitcher: '' });
-    ui.setup = Object.assign({ mode: 'scout', date: todayISO(), side: 'away' }, side(), { other: side() });
+    ui.setup = Object.assign({ mode: 'scout', date: todayISO(), day: todayISO(), side: 'away' }, side(), { other: side() });
   } else {
-    ui.setup = { mode: 'new', opponent: '', date: todayISO(), pitcher: '', sel: 0, posFor: null, filter: '', rows: Array.from({ length: 9 }, EMPTY_ROW) };
+    ui.setup = { mode: 'new', opponent: '', date: todayISO(), day: todayISO(), pitcher: '', sel: 0, posFor: null, filter: '', rows: Array.from({ length: 9 }, EMPTY_ROW) };
   }
   renderSetup();
 }
@@ -1008,6 +1078,7 @@ function renderSetup() {
   const nf = m.querySelector('#rFilter');
   if (nf && st.filter) nf.dispatchEvent(new Event('input', { bubbles: true }));
   if (st.focus) { const el = m.querySelector(st.focus); st.focus = null; if (el) el.focus(); }
+  saveDraft();
 }
 function nextEmpty(rows, from) {
   for (let k = 0; k < rows.length; k++) { const i = (from + k) % rows.length; if (!rows[i].name) return i; }
@@ -1087,6 +1158,7 @@ function saveSetup() {
   const upNow = st.mode === 'edit' ? curBid(game) : null;
   const spotCut = !!upNow && !st.rows.some(r => r.hid === upNow || r.was === upNow);   // the spot that is up was taken off the end
   if (spotCut && ui.flow) { toast('Finish or cancel the ball in play before removing this spot'); return; }
+  if (st.mode === 'new') clearDraft();   // before saving: the game needs the room more
   // Everyone in the lineup goes on the team's roster.
   const named = lineupPlayers(st);
   if (named.length) mergeRoster(st.opponent, named);
@@ -1146,6 +1218,7 @@ function saveScoutSetup(st) {
   if (!A.opponent.trim() || !H.opponent.trim()) { toast('Enter both teams'); return; }
   A.opponent = teamSpelling(A.opponent); H.opponent = teamSpelling(H.opponent);
   if (norm(A.opponent) === norm(H.opponent)) { toast('Pick two different teams'); return; }
+  clearDraft();
   for (const side of [A, H]) {
     const named = lineupPlayers(side);
     if (named.length) mergeRoster(side.opponent, named);
@@ -1331,7 +1404,8 @@ function saveRosterEdits() {
   if (R.ours) settings.ourTeam = norm(team);
   else if (settings.ourTeam === norm(team)) settings.ourTeam = '';
   saveSettings();
-  toast(`Roster saved: ${team}, ${players.length} players`);
+  const live = rosterSaved([team, R.orig]);
+  toast(`Roster saved: ${team}, ${players.length} players${live ? ' · today’s game updated' : ''}`);
   rosterDone(team);
 }
 
@@ -1401,20 +1475,58 @@ function newAB(g) {
   return ab;
 }
 // The inning is over without the hitter finishing (caught stealing, pickoff): next inning, or the other team when scouting.
-function endInning() {
+function endInningOf(g) {
+  const ab = openAB(g, curBid(g));
+  if (ab) { finishAB(g, ab, { type: 'NR' }); return; }
+  g.inning++; g.outs = 0;
+  if (g.scout) ui.halfDone = true;
+  else toast(`${inningLabel(g.inning)} inning — ${hitter(g, curBid(g)).name} leads off`);
+}
+// runner: a runner made the last out. With two outs already it is the third, so it goes on the pitcher's innings.
+function endInning(runner) {
   ui.code = ui.res = null;
-  mutate('Inning ended', g => {
-    const ab = openAB(g, curBid(g));
-    if (ab) { finishAB(g, ab, { type: 'NR' }); return; }
-    g.inning++; g.outs = 0;
-    if (g.scout) ui.halfDone = true;
-    else toast(`${inningLabel(g.inning)} inning — ${hitter(g, curBid(g)).name} leads off`);
-  });
+  mutate('Inning ended', g => { if (runner && g.outs === 2) addRunnerOut(g); endInningOf(g); });
+}
+function addRunnerOut(g) { (g.runnerOuts = g.runnerOuts || []).push({ pid: g.pitcherId, inning: g.inning, t: Date.now() }); }
+// The outs were set by hand (n lower), or the inning was reopened at 0 outs: those runner outs are no longer in the count (off),
+// so taking one back later must not remove another out.
+function runnerOutsOff(g, n) {
+  for (const o of (g.runnerOuts || []).filter(o => o.inning === g.inning && !o.off).slice(-n)) o.off = true;
+}
+const lastRunnerOut = g => { const o = (g.runnerOuts || []).filter(o => o.inning === g.inning).pop(); return o && (o.off || g.outs > 0) ? o : null; };
+function openOuts() {
+  const g = game;
+  openModal(`<div class="panel narrow">
+    <div class="ph"><h2>Outs: ${g.outs}</h2><button class="btn sm ghost" data-a="closeModal">Close</button></div>
+    <div class="pb list">
+      <button class="btn primary outBtn" data-a="runnerOut"><span>Runner out${g.outs === 2 ? ' (ends the inning)' : ''}<small>Caught stealing, pickoff, out on the bases</small></span></button>
+      <div class="muted small">Counts toward ${esc(pitcherName(g, g.pitcherId))}’s innings.</div>
+      ${lastRunnerOut(g) ? '<button class="btn" data-a="runnerBack">Take back the last runner out</button>' : ''}
+      <div class="secTitle">Just fix the number of outs</div>
+      <div class="outFix">${[0, 1, 2].map(n => `<button class="btn ${g.outs === n ? 'on' : ''}" data-a="setOuts" data-v="${n}">${n}</button>`).join('')}</div>
+      <button class="btn" data-a="outsEnd">End the inning</button>
+      <div class="muted small">These don’t change the pitcher’s innings.${lastRunnerOut(g) ? ' If Runner out was a mistake, use Take back.' : ''}</div>
+    </div>
+  </div>`);
 }
 const actions = {
   noop() {},
   tab(d) { holdSpot(); ui.tab = d.v; render(); },
-  closeModal() { closeModal(); render(); },
+  closeModal() {
+    const st = ui.setup;
+    if (st && st.mode !== 'edit') {
+      const n = namedRows(st) + namedRows(st.other);
+      if (n && !confirm(`Throw this lineup away? ${n} player${n === 1 ? '' : 's'} entered.\n\nOK throws it away. Cancel keeps you here.`)) return;
+      clearDraft();
+    }
+    closeModal(); render();
+  },
+  draftGo() { const st = getDraft(); if (!st) { render(); return; } holdSpot(); ui.setup = st; st.sel = nextEmpty(st.rows, 0); if (st.sel < 0) st.sel = null; syncRowNums(); renderSetup(); },
+  draftDrop() { const st = getDraft(); if (st && !confirm(`Throw away the unfinished lineup (${draftText(st).title}, ${draftText(st).sub})?`)) return; clearDraft(); render(); },
+  draftOver(d) {
+    const st = getDraft();
+    if (st && !confirm(`Throw away the unfinished lineup (${draftText(st).title}, ${draftText(st).sub})?`)) return;
+    holdSpot(); clearDraft(); openSetup(d.v); },
   undo() { closeModal(); undo(); },
   code(d) { tapCode(d.v); },
   res(d) { tapResult(d.v); },
@@ -1439,10 +1551,27 @@ const actions = {
   },
   outs() {
     if (ui.flow) { toast('Finish or cancel the ball in play first'); return; }
-    if (game.outs < 2) { mutate('Outs change', g => { g.outs++; }); return; }
-    if (confirm('Third out: end the inning?\n\nOK ends the inning. Cancel sets the outs back to 0.')) endInning();
-    else mutate('Outs change', g => { g.outs = 0; });
+    holdSpot();
+    openOuts();
   },
+  runnerOut() {
+    holdSpot(); closeModal();
+    if (game.outs >= 2) { endInning(true); return; }
+    mutate('Runner out', g => { addRunnerOut(g); g.outs++; });
+    toast(`Runner out · ${game.outs} out${game.outs === 1 ? '' : 's'}`);
+  },
+  runnerBack() {
+    holdSpot(); closeModal();
+    if (!lastRunnerOut(game)) return;
+    mutate('Take back runner out', g => { const o = lastRunnerOut(g); g.runnerOuts.splice(g.runnerOuts.indexOf(o), 1); if (!o.off) g.outs--; });
+    toast(`Runner out taken back · ${game.outs} out${game.outs === 1 ? '' : 's'}`);
+  },
+  setOuts(d) {
+    holdSpot(); closeModal();
+    const n = Number(d.v);
+    if (n !== game.outs) mutate('Outs change', g => { if (n < g.outs) runnerOutsOff(g, g.outs - n); g.outs = n; });
+  },
+  outsEnd() { holdSpot(); closeModal(); ui.code = ui.res = null; actions.inning({ d: '1' }); },
   togglePast() { ui.showPast = !ui.showPast; render(); },
   leftView(d) { ui.leftView = d.v; render(); },
   noLocation() { if (ui.flow) { ui.flow.stage = 'contact'; ui.flow.spray = null; render(); } },
@@ -1462,7 +1591,7 @@ const actions = {
     toast('Ball in play removed — re-log that pitch');
   },
   more() { openMore(); },
-  endNR() { closeModal(); endInning(); },
+  endNR() { holdSpot(); closeModal(); endInning(true); },
   endCI() { closeModal(); ui.code = ui.res = null; mutate("Catcher's interference", g => finishAB(g, newAB(g), { type: 'CI' })); },
   pitcher() { openPitcher(); },
   setPitcher(d) { closeModal(); mutate('Pitcher change', g => { g.pitcherId = d.id; }); toast('Pitching: ' + pitcherName(game, game.pitcherId)); },
@@ -1487,7 +1616,7 @@ const actions = {
     ui.flow = null; restoreFlow(); render();
     if (done) toast('At-bat deleted. Outs, inning and who’s up did not change: check them.');
   },
-  newGame() { openSetup('new'); },
+  newGame() { newSetup('new'); },
   editGame() { if (game) openSetup('edit'); },
   slotPlus() { readSetup(); const st = ui.setup; if (st.rows.length < 12) { st.rows.push(Object.assign(EMPTY_ROW(), { was: (st.cut || []).pop() })); st.sel = st.rows.length - 1; } renderSetup(); },
   slotMinus() {
@@ -1536,6 +1665,7 @@ const actions = {
     if (same && num && same.num !== num && confirm(`${same.name} is already on this team${same.num ? ' as #' + same.num : ' with no number'}. Is #${num} a different player?\n\nOK adds “${name} ${num}” as a new player. Cancel keeps one player and makes him #${num}.`)) name = `${name} ${num}`;
     const renum = !!num && (st.sel == null || (!!same && same.num !== num));
     mergeRoster(st.opponent, [{ name, num }]);
+    rosterSaved([st.opponent]);
     if (num) { syncRowNums(); for (const r of st.rows) if (norm(r.name) === norm(name)) r.num = num; }
     if (renum && st.rows.some(r => norm(r.name) === norm(name))) {   // already batting: only his number changed
       st.focus = '#apNum'; st.clearFilter = true; renderSetup(); toast(`${name} is #${num}`); return;
@@ -1574,11 +1704,11 @@ const actions = {
     const team = R.team.trim();
     if (!team) { toast('Enter the team name'); return; }
     const names = splitSameNames(R.preview || [], teamSpelling(team));
-    const res = mergeRoster(teamSpelling(team), names.players);
+    const res = mergeRoster(teamSpelling(team), names.players), live = rosterSaved([teamSpelling(team)]);
     if (names.split.length) alert(`Some players share a name, so the number was added to keep their stats apart: ${names.split.join(', ')}.`);
     if (names.renumbered.length) alert(`Number changed: ${names.renumbered.join(', ')}.\n\nIf that is a different player with the same name, tap Edit roster, fix the number, and add the new player with his number in the name.`);
     if (names.unclear.length) alert(`Listed twice without different numbers, so kept as one player: ${names.unclear.join(', ')}.\n\nIf they are two players, tap Edit roster and add the second one with his number in the name.`);
-    toast(`Roster saved for ${teamSpelling(team)}: ${res.added} added${res.updated ? `, ${res.updated} updated` : ''}`);
+    toast(`Roster saved for ${teamSpelling(team)}: ${res.added} added${res.updated ? `, ${res.updated} updated` : ''}${live ? ' · today’s game updated' : ''}`);
     if (R.fromEdit) { const back = R.back; openRoster(team, 'edit', back); return; }
     if (!R.back) { openRoster(team, 'edit', false); return; }
     rosterDone(teamSpelling(team));
@@ -1607,7 +1737,7 @@ const actions = {
     toast('Copied lineup from ' + fmtDate(prev.date));
   },
   saveSetup() { holdSpot(); saveSetup(); },
-  scoutGame() { openSetup('scout'); },
+  scoutGame() { newSetup('scout'); },
   suSide(d) { readSetup(); const st = ui.setup; if (!st || st.side === d.v) return; swapSide(st); renderSetup(); },
   endGame() {
     mutate(game.endedAt ? 'Reopen game' : 'Mark final', g => {
@@ -1831,6 +1961,7 @@ document.addEventListener('input', e => {
     noteTimer = setTimeout(() => { saveNotes(); saveSettings(); }, 300);
     return;
   }
+  if (ui.setup && ['suOpp', 'suOther', 'suDate', 'suPitcher'].includes(t.id)) { readSetup(); saveDraft(); return; }
   if (t.dataset && t.dataset.filter) {
     const box = document.querySelector(t.dataset.filter);
     if (!box) return;
